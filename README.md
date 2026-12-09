@@ -12,6 +12,11 @@
 
 </div>
 
+
+<p align="center">
+  <img src="docs/screenshots/typecoach.png" alt="TypeCoach lesson screen: adaptive text with the slowest keys highlighted on a colour-coded keyboard" width="860">
+</p>
+
 ## Why
 
 Most typing trainers drill random letters or show a heatmap and leave the rest to you. Some motions are slow for everyone (a pinky reach, a shifted symbol). Others are slow only for you. TypeCoach separates the two: it subtracts the physical difficulty of each motion, estimates what is slow for you, and ranks every key and transition by how many words per minute (WPM) fixing it would gain on the text you actually type. Lessons are built from real sentences and code lines with those weak items woven in.
@@ -144,7 +149,6 @@ docs/                Design notes
 - The default profile name is `ARB`. Pass `--profile <name>` to use your own.
 - Calibrating to your hands takes a few lessons. Early rankings are rough.
 - The terminal UI is minimal. The web GUI is the main interface.
-- No screenshots yet.
 
 ## FAQ
 
