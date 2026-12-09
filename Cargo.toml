@@ -1,0 +1,30 @@
+[package]
+name = "typecoach"
+version = "0.1.0"
+edition = "2021"
+description = "Adaptive CLI/TUI typing mastery trainer grounded in motor-learning science, Monkeytype metrics, and keybr-style adaptive scheduling"
+license = "MIT"
+repository = "https://github.com/ImTheRealARB/TypeCoach"
+
+[[bin]]
+name = "typecoach"
+path = "src/main.rs"
+
+[dependencies]
+# Ratatui renders the terminal UI in immediate mode with minimal CPU/frame latency.
+ratatui = "0.29"
+# Crossterm provides cross-platform raw terminal input/output (including Windows ConPTY).
+crossterm = "0.28"
+# Serde + serde_json serialize and deserialize the user's profile and session logs.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Clap parses CLI flags and subcommands cleanly (`typecoach`, `typecoach stats`, `typecoach reset`).
+clap = { version = "4", features = ["derive"] }
+# Rand samples corpus tokens and weighted lesson targets.
+rand = "0.8"
+# Chrono tracks UTC timestamps for spaced-repetition decay and session logs.
+chrono = { version = "0.4", features = ["serde"] }
+# Dirs locates the user's home directory across Windows, macOS, and Linux.
+dirs = "5"
+# tiny_http provides a tiny synchronous HTTP/1.1 server for the localhost GUI without async runtime bloat.
+tiny_http = "0.12"

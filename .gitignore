@@ -1,0 +1,17 @@
+# Build output
+/target/
+
+# Secrets (keep the example file)
+.env
+.env.*
+!.env.example
+
+# Logs, caches, backups
+*.log
+__pycache__/
+.pytest_cache/
+backup/
+*_backup*
+
+# Unused v1 GUI file; the GUI is web/index.html + web/js/ (not embedded in the binary)
+/web/app.js

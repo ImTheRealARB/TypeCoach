@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="SerikaDark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TypeCoach</title>
+  <link rel="stylesheet" href="/styles.css">
+  <!-- ES modules: each file in /js has one job (see web/js/main.js for the map). -->
+  <script type="module" src="/js/main.js"></script>
+</head>
+<body>
+  <header id="top">
+    <button class="brand" data-action="home" title="New lesson">type<span>coach</span></button>
+    <nav id="modes" aria-label="Lesson mode">
+      <button data-mode="Adaptive">adaptive</button>
+      <button data-mode="Code">code</button>
+      <button data-mode="Finance">finance</button>
+      <span class="sep"></span>
+      <button data-mode="Timed15">15s</button>
+      <button data-mode="Timed30">30s</button>
+      <button data-mode="Timed60">60s</button>
+      <span class="sep"></span>
+      <button data-action="custom">custom</button>
+    </nav>
+    <div id="status">
+      <span id="projected" title="Projected WPM on your goal mix, from the skill model"></span>
+      <span id="streak" title="Daily streak"></span>
+      <button data-action="insights" title="Insights (Ctrl+I)">insights</button>
+      <button data-action="palette" title="Settings and commands (Ctrl+K)">⌘</button>
+    </div>
+  </header>
+
+  <div id="banner" hidden role="alert"></div>
+
+  <main>
+    <!-- Typing -->
+    <section id="view-typing" class="view">
+      <p id="intent"></p>
+      <div id="live" hidden><span id="live-timer"></span><span id="live-wpm"></span><span id="live-acc"></span></div>
+      <div id="text-wrap" tabindex="0" aria-label="Typing area">
+        <div id="text"></div>
+        <div id="caret"></div>
+      </div>
+      <p id="hint"></p>
+      <div id="keyboard" class="kb"></div>
+    </section>
+
+    <!-- Result -->
+    <section id="view-result" class="view" hidden>
+      <div class="result-head">
+        <div class="big"><span id="r-wpm"></span><small>wpm</small></div>
+        <div class="big"><span id="r-acc"></span><small>acc</small></div>
+        <div class="minor" id="r-minor"></div>
+      </div>
+      <div id="r-pb" hidden></div>
+      <div id="r-chart" class="chart"></div>
+      <div id="r-heat" class="heat"></div>
+      <div class="cols">
+        <div id="r-autopsy"></div>
+        <div id="r-roi"></div>
+      </div>
+      <div class="actions">
+        <button data-action="next" class="primary">next <kbd>space</kbd></button>
+        <button data-action="drill" id="drill-btn">drill <kbd>d</kbd></button>
+        <button data-action="retry">retry <kbd>r</kbd></button>
+      </div>
+    </section>
+
+    <!-- Insights -->
+    <section id="view-insights" class="view" hidden>
+      <div id="insights"></div>
+    </section>
+
+    <!-- Custom text -->
+    <section id="view-custom" class="view" hidden>
+      <h2>Custom text</h2>
+      <textarea id="custom-text" rows="8" placeholder="Paste anything: an article, code, notes. Long texts are saved as a pack and served in passages."></textarea>
+      <div class="actions">
+        <button data-action="custom-start" class="primary">start</button>
+        <button data-action="home">cancel</button>
+      </div>
+      <div id="packs"></div>
+    </section>
+  </main>
+
+  <!-- Command palette (settings live here) -->
+  <div id="palette" hidden>
+    <div class="palette-box" role="dialog" aria-label="Command palette">
+      <input id="palette-input" placeholder="Type a command: theme, layout, strict, goal, sound…" autocomplete="off">
+      <ul id="palette-list"></ul>
+    </div>
+  </div>
+
+  <footer id="foot"></footer>
+</body>
+</html>
