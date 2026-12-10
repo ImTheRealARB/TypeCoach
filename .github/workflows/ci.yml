@@ -1,0 +1,22 @@
+# Runs the test suite on every push and pull request, on all three desktop OSes,
+# so a change that breaks macOS or Linux is caught even though it was written on Windows.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      # Caches compiled dependencies between runs so CI takes seconds, not minutes.
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked
