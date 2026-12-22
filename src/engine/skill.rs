@@ -158,6 +158,11 @@ pub struct SkillModel {
     pub lessons: u32,
     /// True once v1 data has been folded in (so migration never runs twice).
     pub migrated_v1: bool,
+    /// Real lesson time divided by the time the model predicted for the same text
+    /// (moving average). Per-key timings leave out hesitations, reading and the odd slow
+    /// key, so without this the projection was about 20 WPM too optimistic.
+    #[serde(default)]
+    pub time_factor: Option<f64>,
 }
 
 impl Default for SkillModel {
@@ -175,6 +180,7 @@ impl Default for SkillModel {
             recent_accuracy: Vec::new(),
             lessons: 0,
             migrated_v1: false,
+            time_factor: None,
         }
     }
 }
@@ -207,9 +213,33 @@ impl SkillModel {
         self.correction_ms.unwrap_or(DEFAULT_CORRECTION_MS)
     }
 
-    /// Characters a generated lesson may contain: unlocked keys, Space, and capitals
-    /// of unlocked letters once 18 keys are unlocked (the "Shift milestone").
+    pub fn time_factor(&self) -> f64 {
+        self.time_factor.unwrap_or(1.0)
+    }
+
+    /// Learns from one lesson how far reality is from the model's prediction.
+    pub fn observe_total_time(&mut self, predicted_ms: f64, actual_ms: f64) {
+        if predicted_ms <= 0.0 || actual_ms <= 0.0 {
+            return;
+        }
+        let ratio = (actual_ms / predicted_ms).clamp(0.7, 2.5);
+        let old = self.time_factor.unwrap_or(ratio);
+        self.time_factor = Some(old + 0.15 * (ratio - old));
+    }
+
+    /// True once every letter is unlocked, which is when real sentences become possible.
+    pub fn alphabet_complete(&self) -> bool {
+        ('a'..='z').all(|c| self.unlocked.contains(&c))
+    }
+
+    /// Characters a generated lesson may contain. While the alphabet is incomplete: the
+    /// unlocked keys, Space, and capitals of unlocked letters once 18 keys are unlocked
+    /// (the "Shift milestone"). With the full alphabet: everything, because real text
+    /// uses every key. From then on "unlocked" means "may be targeted".
     pub fn allowed_chars(&self) -> BTreeSet<char> {
+        if self.alphabet_complete() {
+            return (' '..='~').collect();
+        }
         let mut out: BTreeSet<char> = self.unlocked.clone();
         out.insert(' ');
         if self.unlocked.len() >= 18 {
@@ -298,6 +328,11 @@ impl SkillModel {
 
         // 2. Transition accuracy from keystrokes; corrected typos count as misses.
         for k in ks {
+            // A letter where a space belonged ("ofthe") is a missed Space. Keystrokes past
+            // the end of a word have no expected character, so count it here.
+            if k.expected.is_none() && k.primary_error {
+                self.keys.entry(' ').or_default().observe_hit(false);
+            }
             let (Some(cur), Some(prev)) = (k.expected, k.prev) else { continue };
             if k.correct && !k.after_correction {
                 self.bigrams.entry(bigram_key(prev, cur)).or_default().observe_hit(true);
@@ -422,15 +457,17 @@ impl SkillModel {
     }
 
     /// Progress (0..1) of the newest key towards unlocking the next one, plus the
-    /// next key. Gates: 30 attempts, 93% accuracy, residual <= 0.35 (at most ~40%
-    /// slower than par), and every practised unlocked key at least 85% accurate.
+    /// next key. Gates: 30 attempts (12 for digits and symbols, which are rare in real
+    /// text), 93% accuracy, residual <= 0.35 (at most ~40% slower than par), and every
+    /// practised unlocked key at least 85% accurate.
     pub fn unlock_progress(&self, goal: &GoalMix) -> (f64, Option<char>) {
         let next = unlock_order(goal).into_iter().find(|c| !self.unlocked.contains(c));
         let Some(next) = next else { return (1.0, None) };
         let Some(newest) = self.newest_key() else { return (1.0, Some(next)) };
         let base = self.base();
         let st = self.keys.get(&newest).cloned().unwrap_or_default();
-        let attempts_p = (st.attempts as f64 / 30.0).min(1.0);
+        let gate = if newest.is_ascii_alphabetic() { 30 } else { 12 };
+        let attempts_p = (st.attempts as f64 / gate as f64).min(1.0);
         let acc_p = ((st.accuracy() - 0.80) / 0.13).clamp(0.0, 1.0);
         let resid = st.residual(base);
         let speed_p = if resid <= 0.35 { 1.0 } else { (1.0 - (resid - 0.35) / 0.65).clamp(0.0, 1.0) };
@@ -440,7 +477,7 @@ impl SkillModel {
             .filter_map(|c| self.keys.get(c))
             .filter(|s| s.attempts >= 15)
             .all(|s| s.accuracy() >= 0.85);
-        let ready = st.attempts >= 30 && st.accuracy() >= 0.93 && resid <= 0.35 && floor_ok;
+        let ready = st.attempts >= gate && st.accuracy() >= 0.93 && resid <= 0.35 && floor_ok;
         if ready {
             (1.0, Some(next))
         } else {
@@ -478,9 +515,9 @@ pub fn review(st: &mut ItemStat, good: bool, now: DateTime<Utc>) {
     st.reviews += 1;
 }
 
-/// The unified curriculum order for a goal mix: the 10 most frequent letters first
-/// (you need letters to form any real text), then every remaining key by how often
-/// it appears in your goal text.
+/// The unified curriculum order for a goal mix: ten common letters to start with, then the
+/// rest of the alphabet and `. , '` (what real sentences need), then every other key your
+/// goal text uses. Each group is ordered by how often the key appears.
 pub fn unlock_order(goal: &GoalMix) -> Vec<char> {
     let freq = goal_freq(goal);
     let mut keys = curriculum_keys();
@@ -493,15 +530,14 @@ pub fn unlock_order(goal: &GoalMix) -> Vec<char> {
             .sum()
     };
     keys.sort_by(|a, b| f(b).partial_cmp(&f(a)).unwrap_or(std::cmp::Ordering::Equal).then(a.cmp(b)));
-    let letters: Vec<char> = keys
-        .iter()
-        .copied()
-        .filter(|c| category_of(*c) == Some(Scope::Letters))
-        .take(10)
-        .collect();
-    let mut out = letters.clone();
-    out.extend(keys.into_iter().filter(|c| !letters.contains(c)));
-    out
+    let sentence_key = |c: &char| category_of(*c) == Some(Scope::Letters) || matches!(c, '.' | ',' | '\'');
+    // A key the goal text never uses would block the curriculum for ever: it can neither
+    // be practised nor passed.
+    keys.retain(|c| sentence_key(c) || f(c) > 0.0);
+    let first: Vec<char> = keys.iter().copied().filter(char::is_ascii_lowercase).take(10).collect();
+    // `sort_by_key` is stable, so the frequency order inside each group survives.
+    keys.sort_by_key(|c| if first.contains(c) { 0 } else if sentence_key(c) { 1 } else { 2 });
+    keys
 }
 
 #[cfg(test)]

@@ -1,150 +1,293 @@
-//! Lesson text generator v2.
+//! Lesson text generator v3: choose real sentences, never build fake ones.
 //!
-//! A lesson mixes two kinds of text:
-//! - **Natural chunks**: whole sentences or code lines from `corpus`, used whenever all
-//!   their characters are allowed. This is what makes practice transfer to real typing.
-//! - **Targeted units**: words (or small real-world patterns like `(word)` or `14%`) that
-//!   contain the items the skill model says cost you the most.
+//! v2 hit your weak spots by dropping single words between sentences ("patient. leader,
+//! server. 4 be;"). It practised the right keys in text nobody ever types. v3 turns the
+//! idea around: the text is always whole sentences in their original order, and the
+//! targeting happens in *which* sentences are chosen.
 //!
-//! The share of characters spent on targeted units follows `density` (the controller in
-//! `engine::skill` sets it from your recent accuracy). Every character of the output is
-//! guaranteed to be in the allowed set, so a lesson never contains a locked key, and
-//! patterns are real shapes people type (no glued "Franken-tokens" like `rate--5`).
+//! How a lesson is built:
+//! 1. Collect candidates: every run of 1 to 4 consecutive sentences (or code lines) whose
+//!    characters are all allowed.
+//! 2. Score each one by how much more than usual it exercises the focus items. The score
+//!    is a z-score: "how many standard deviations richer than the average candidate".
+//! 3. Draw candidates at random, weighted by `exp(strength x score)`, by freshness (text
+//!    typed recently is unlikely) and by coherence (two or more sentences beat one).
+//! 4. After each draw, items that are now well covered count for less, so one lesson
+//!    covers several weak spots.
+//!
+//! Before the whole alphabet is unlocked, complete sentences do not exist yet. Then the
+//! candidates are real phrases cut from those sentences ("in the rest of"), and only when
+//! even those are scarce, frequency-weighted words.
 
 use crate::layout::is_typeable;
-use crate::text::corpus::{self, zipf_weight, CODE, DOMAIN_WORDS, FINANCE, PROSE, WORDS};
-use rand::seq::SliceRandom;
+use crate::model::Domain;
+use crate::text::corpus::{self, bare_word, domain_freq, fingerprint, passages, zipf_weight, Sentence, DIGIT_SLOT, WORDS};
 use rand::Rng;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashSet};
 
-/// Where natural chunks come from, as weights for (prose, code, finance).
-#[derive(Debug, Clone, Copy)]
-pub struct DomainWeights(pub f64, pub f64, pub f64);
+/// Below this many usable sentences, phrases are added to the candidates.
+const MIN_SENTENCES: usize = 40;
+/// Below this many phrases, plain word runs are added too.
+const MIN_PHRASES: usize = 40;
+/// Longest run of sentences served from one passage.
+const MAX_RUN: usize = 4;
 
 /// Everything the generator needs for one lesson.
 pub struct GenRequest<'a> {
     /// Characters the lesson may contain (Space is always allowed).
     pub allowed: &'a BTreeSet<char>,
-    /// Items to target with their share of the targeted text: a key (`"-"`), a
-    /// transition (`"th"`), a word start (`" t"`) or a word end (`"e "`). The coach
-    /// sets weights from each item's WPM cost, so practice time follows the payoff.
+    /// Items to target with their importance: a key (`"-"`), a transition (`"th"`), a word
+    /// start (`" t"`), a word end (`"e "`) or a whole word (`"because"`). The coach sets
+    /// weights from each item's WPM cost, so practice time follows the payoff.
     pub focus: &'a [(String, f64)],
-    /// Target share of characters spent on targeted units (0..1).
-    pub density: f64,
-    pub domains: DomainWeights,
+    /// How strongly to prefer text rich in the focus items (0 = ignore them, 1 = maximum).
+    pub strength: f64,
+    pub domain: Domain,
     /// Approximate lesson length in characters.
     pub target_chars: usize,
+    /// Fingerprints of recently typed sentences, oldest first.
+    pub recent: &'a [u64],
 }
 
-/// One candidate word and its sampling weight.
-#[derive(Debug, Clone)]
-struct Word {
-    text: String,
+/// The finished text and what it is made of.
+#[derive(Debug, Clone, Default)]
+pub struct Generated {
+    pub text: String,
+    /// Word indexes after which the display starts a new row.
+    pub breaks: Vec<usize>,
+    /// Fingerprints of the sentences used.
+    pub used: Vec<u64>,
+}
+
+/// A piece of text that could go into the lesson.
+struct Candidate {
+    /// One entry per row (several for code, one for prose).
+    rows: Vec<String>,
+    ids: Vec<u64>,
+    /// Preference that has nothing to do with the focus (coherence, word frequency).
     weight: f64,
+    chars: usize,
+}
+
+impl Candidate {
+    fn new(rows: Vec<String>, ids: Vec<u64>, weight: f64) -> Self {
+        let chars = rows.iter().map(|r| r.chars().count() + 1).sum();
+        Self { rows, ids, weight, chars }
+    }
+
+    fn text(&self) -> String {
+        self.rows.join(" ")
+    }
 }
 
 /// Builds an adaptive lesson.
-pub fn generate<R: Rng>(req: &GenRequest, rng: &mut R) -> String {
-    let allowed = |c: char| c == ' ' || req.allowed.contains(&c);
-    let words = word_pool(req.allowed, rng);
-    let chunks = chunk_pools(&allowed);
-    let mut out: Vec<String> = Vec::new();
-    let mut used: HashMap<String, u32> = HashMap::new();
-    let (mut targeted_chars, mut total_chars) = (0usize, 0usize);
-    let mut guard = 0;
+pub fn generate<R: Rng>(req: &GenRequest, rng: &mut R) -> Generated {
+    let mut pool = sentence_runs(req);
+    if pool.iter().flat_map(|c| &c.ids).collect::<HashSet<_>>().len() < MIN_SENTENCES {
+        let phrases = phrases(req);
+        if phrases.len() < MIN_PHRASES {
+            pool.extend(word_runs(req, 150, rng));
+        }
+        pool.extend(phrases);
+    }
+    assemble(req, pool, rng)
+}
 
-    while total_chars < req.target_chars && guard < 500 {
-        guard += 1;
-        let remaining = req.target_chars - total_chars;
-        let want_targeted = !req.focus.is_empty()
-            && (total_chars == 0 && req.density > 0.0
-                || (targeted_chars as f64) < req.density * total_chars as f64);
-
-        let mut piece: Option<String> = None;
-        let mut is_targeted = false;
-        if want_targeted {
-            let weights: Vec<f64> = req.focus.iter().map(|(_, w)| *w).collect();
-            if let Some(i) = weighted_index(&weights, rng) {
-                piece = targeted_unit(&req.focus[i].0, &words, &allowed, &used, rng);
-                is_targeted = piece.is_some();
+/// A short drill: phrases of real sentences (or whole code lines), each containing at
+/// least one of the items. Empty text if nothing in the corpus contains any of them.
+pub fn drill<R: Rng>(req: &GenRequest, rng: &mut R) -> Generated {
+    let mut pool = Vec::new();
+    for d in Domain::ALL {
+        for s in passages(d).iter().flat_map(|p| &p.sentences) {
+            if !usable(s.text, d, req.allowed) {
+                continue;
+            }
+            if d == Domain::Code {
+                pool.push(Candidate::new(vec![s.text.to_string()], vec![s.id], 0.3));
+                continue;
+            }
+            let words: Vec<&str> = s.text.split(' ').collect();
+            let n = words.len().min(6);
+            for w in words.windows(n) {
+                pool.push(Candidate::new(vec![w.join(" ")], vec![s.id], 1.0));
             }
         }
-        if piece.is_none() {
-            piece = natural_chunk(&chunks, req.domains, remaining, &used, rng)
-                .or_else(|| word_run(&words, &used, rng));
-        }
-        let Some(p) = piece else { break };
-        if out.last() == Some(&p) {
-            continue;
-        }
-        *used.entry(p.clone()).or_insert(0) += 1;
-        total_chars += p.chars().count() + 1;
-        if is_targeted {
-            targeted_chars += p.chars().count() + 1;
-        }
-        out.push(p);
     }
-    out.join(" ")
+    pool.retain(|c| {
+        let t = c.text();
+        req.focus.iter().any(|(item, _)| count_item(&t, item) > 0.0)
+    });
+    // A beginner has no complete sentences yet: use the same phrases and words as lessons.
+    if pool.is_empty() {
+        return generate(req, rng);
+    }
+    assemble(req, pool, rng)
 }
 
-/// Untargeted benchmark text for timed tests: lowercase words from the 200 most common,
-/// like Monkeytype's default English test, so scores stay comparable over time.
-pub fn benchmark_text<R: Rng>(target_chars: usize, rng: &mut R) -> String {
-    let pool: Vec<&str> = dedup(WORDS).into_iter().take(200).collect();
-    let mut out: Vec<&str> = Vec::new();
-    let mut len = 0;
-    while len < target_chars {
-        let w = *pool.choose(rng).expect("word list is not empty");
-        if out.last() == Some(&w) {
-            continue;
-        }
-        len += w.len() + 1;
-        out.push(w);
-    }
-    out.join(" ")
+/// Untargeted text for timed tests: ordinary prose, so the score is your real-world speed.
+pub fn benchmark<R: Rng>(target_chars: usize, recent: &[u64], rng: &mut R) -> Generated {
+    let allowed: BTreeSet<char> = (' '..='~').collect();
+    generate(
+        &GenRequest { allowed: &allowed, focus: &[], strength: 0.0, domain: Domain::Prose, target_chars, recent },
+        rng,
+    )
 }
 
-fn dedup(list: &[&'static str]) -> Vec<&'static str> {
-    let mut seen = HashSet::new();
-    list.iter().copied().filter(|w| seen.insert(*w)).collect()
+/// True if a drill on this item can be built from real text.
+pub fn is_drillable(item: &str) -> bool {
+    match item.chars().count() {
+        0 => false,
+        1 | 2 => Domain::ALL.into_iter().any(|d| {
+            let f = domain_freq(d);
+            f.bigrams.contains_key(item) || item.chars().count() == 1 && f.chars.keys().any(|c| item.starts_with(*c))
+        }),
+        _ => corpus::vocabulary().contains(item),
+    }
 }
 
-/// Allowed real words (Zipf-weighted), capitalised variants once capitals are allowed,
-/// and pronounceable pseudo-words when a beginner has too few letters for real words.
-fn word_pool<R: Rng>(allowed: &BTreeSet<char>, rng: &mut R) -> Vec<Word> {
-    let ok = |w: &str| w.chars().all(|c| allowed.contains(&c));
-    let mut out: Vec<Word> = Vec::new();
-    for (rank, w) in dedup(WORDS).into_iter().enumerate() {
-        if ok(w) {
-            out.push(Word { text: w.to_string(), weight: zipf_weight(rank) });
-        }
+/// How often `text` contains a focus item. Digit slots count as a third of a digit,
+/// because `fill_slots` leans towards the digits you need.
+pub fn count_item(text: &str, item: &str) -> f64 {
+    if item.chars().count() > 2 {
+        return text.split(' ').filter(|w| bare_word(w) == item).count() as f64;
     }
-    for w in dedup(DOMAIN_WORDS) {
-        if ok(w) && !out.iter().any(|x| x.text == w) {
-            out.push(Word { text: w.to_string(), weight: zipf_weight(150) });
-        }
+    let padded = format!(" {} ", text);
+    // Counted by position, not with `matches`, so "ll" is found twice in "lll".
+    let mut n = padded.char_indices().filter(|(i, _)| padded[*i..].starts_with(item)).count() as f64;
+    if item.len() == 1 && item.as_bytes()[0].is_ascii_digit() {
+        n += padded.matches(DIGIT_SLOT).count() as f64 / 3.0;
     }
-    let caps: Vec<Word> = out
-        .iter()
-        .filter_map(|w| {
-            let mut cs = w.text.chars();
-            let first = cs.next()?.to_ascii_uppercase();
-            if first.is_ascii_uppercase() && allowed.contains(&first) {
-                Some(Word { text: format!("{}{}", first, cs.as_str()), weight: w.weight * 0.15 })
-            } else {
-                None
-            }
-        })
-        .collect();
-    out.extend(caps);
-    if out.len() < 15 {
-        for p in pseudo_words(allowed, 30, rng) {
-            if !out.iter().any(|x| x.text == p) {
-                out.push(Word { text: p, weight: zipf_weight(100) });
+    n
+}
+
+// ---------------------------------------------------------------------------
+// Candidates.
+// ---------------------------------------------------------------------------
+
+/// True if every character of a sentence is allowed (a digit slot needs enough digits to
+/// make plausible numbers).
+fn usable(text: &str, domain: Domain, allowed: &BTreeSet<char>) -> bool {
+    text.chars().all(|c| {
+        if c == DIGIT_SLOT && domain != Domain::Code {
+            allowed.iter().filter(|d| ('2'..='9').contains(*d)).count() >= 3
+        } else {
+            c == ' ' || allowed.contains(&c)
+        }
+    })
+}
+
+/// Every run of consecutive usable sentences, up to `MAX_RUN` long. Code runs may be
+/// longer, because code lines are short.
+fn sentence_runs(req: &GenRequest) -> Vec<Candidate> {
+    let code = req.domain == Domain::Code;
+    let max_run = if code { 9 } else { MAX_RUN };
+    let mut out = Vec::new();
+    for p in passages(req.domain) {
+        for start in 0..p.sentences.len() {
+            let mut run: Vec<&Sentence> = Vec::new();
+            for s in p.sentences[start..].iter().take(max_run) {
+                if !usable(s.text, req.domain, req.allowed) {
+                    break;
+                }
+                run.push(s);
+                let texts = run.iter().map(|s| s.text.to_string());
+                let rows: Vec<String> = if code { texts.collect() } else { vec![texts.collect::<Vec<_>>().join(" ")] };
+                // The whole passage reads best. A lone sentence, a run that starts in the
+                // middle, or code that stops half way loses its context. Those stay
+                // possible (they fill gaps and target well), but they are the exception.
+                let whole = run.len() == p.sentences.len();
+                let mut coherence = match run.len() {
+                    1 if !whole => 0.05,
+                    2 if !whole => 0.4,
+                    _ => 1.0,
+                };
+                if start > 0 {
+                    coherence *= if code { 0.05 } else { 0.25 };
+                }
+                if code && !whole {
+                    coherence *= 0.3;
+                }
+                out.push(Candidate::new(rows, run.iter().map(|s| s.id).collect(), coherence));
             }
         }
     }
     out
+}
+
+/// Real phrases for people who have not unlocked everything: each sentence is reduced to
+/// what they can type, then cut wherever a word is still impossible.
+fn phrases(req: &GenRequest) -> Vec<Candidate> {
+    let ok = |c: char| req.allowed.contains(&c);
+    // Without a full stop, a capital in the middle of a row would look like a mistake.
+    let keep_case = ok('.') && ok('T');
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    // Prose is always used as well: code reduced to its letters is not worth typing.
+    let domains: &[Domain] = if req.domain == Domain::Finance { &[Domain::Finance, Domain::Prose] } else { &[Domain::Prose] };
+    for s in domains.iter().flat_map(|d| passages(*d)).flat_map(|p| &p.sentences) {
+        let text = if keep_case { s.text.to_string() } else { s.text.to_ascii_lowercase() };
+        // Locked punctuation around words is dropped; a locked hyphen becomes a space.
+        let reduced: String = text
+            .chars()
+            .filter_map(|c| match c {
+                '-' if !ok('-') => Some(' '),
+                ',' | '.' | ';' | ':' | '?' | '!' | '"' | '(' | ')' if !ok(c) => None,
+                c => Some(c),
+            })
+            .collect();
+        let words: Vec<&str> = reduced.split_whitespace().collect();
+        for run in words.split(|w| !usable(w, Domain::Prose, req.allowed)) {
+            if run.len() < 3 && run.len() < words.len() {
+                continue;
+            }
+            // Cut long runs into comfortable pieces.
+            for piece in run.chunks(12).filter(|p| p.len() >= 3) {
+                let t = piece.join(" ");
+                let id = fingerprint(&t);
+                if seen.insert(id) {
+                    let weight = (piece.len() as f64 / 6.0).min(1.5);
+                    out.push(Candidate::new(vec![t], vec![id], weight));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Frequency-weighted word runs, for the first few unlocked letters only.
+fn word_runs<R: Rng>(req: &GenRequest, n: usize, rng: &mut R) -> Vec<Candidate> {
+    let allowed = req.allowed;
+    let mut seen = HashSet::new();
+    let mut words: Vec<(String, f64)> = WORDS
+        .iter()
+        .filter(|w| seen.insert(**w))
+        .enumerate()
+        .filter(|(_, w)| w.chars().all(|c| allowed.contains(&c)))
+        // The square root flattens the curve, or "to a to the" fills every row.
+        .map(|(rank, w)| (w.to_string(), zipf_weight(rank).sqrt()))
+        .collect();
+    if words.len() < 15 {
+        words.extend(pseudo_words(allowed, 30, rng).into_iter().map(|w| (w, zipf_weight(100).sqrt())));
+    }
+    // There is no sentence to protect here, so lean towards words with the focus items.
+    let weights: Vec<f64> = words
+        .iter()
+        .map(|(t, w)| w * if req.focus.iter().any(|(f, _)| count_item(t, f) > 0.0) { 1.0 + 4.0 * req.strength } else { 1.0 })
+        .collect();
+    (0..n)
+        .filter_map(|_| {
+            let mut run: Vec<&str> = Vec::new();
+            for _ in 0..rng.gen_range(4..=7) {
+                let w = words[weighted_index(&weights, rng)?].0.as_str();
+                if run.last() != Some(&w) {
+                    run.push(w);
+                }
+            }
+            let t = run.join(" ");
+            let id = fingerprint(&t);
+            Some(Candidate::new(vec![t], vec![id], 0.4))
+        })
+        .collect()
 }
 
 /// Pronounceable letter strings for beginners (keybr-style): a Markov chain over real
@@ -154,7 +297,7 @@ fn pseudo_words<R: Rng>(allowed: &BTreeSet<char>, n: usize, rng: &mut R) -> Vec<
     if letters.len() < 2 {
         return letters.iter().map(|c| c.to_string().repeat(2)).collect();
     }
-    let freq = corpus::goal_freq(&crate::model::GoalMix { prose: 1.0, code: 0.0, finance: 0.0 });
+    let freq = domain_freq(Domain::Prose);
     let bg = |a: char, b: char| -> f64 {
         let mut k = String::new();
         k.push(a);
@@ -179,200 +322,155 @@ fn pseudo_words<R: Rng>(allowed: &BTreeSet<char>, n: usize, rng: &mut R) -> Vec<
     out.into_iter().collect()
 }
 
-/// Sentences / code lines per domain whose characters are all allowed.
-fn chunk_pools(allowed: &dyn Fn(char) -> bool) -> [Vec<&'static str>; 3] {
-    let f = |list: &[&'static str]| -> Vec<&'static str> {
-        list.iter().copied().filter(|s| s.chars().all(allowed)).collect()
-    };
-    [f(PROSE), f(CODE), f(FINANCE)]
-}
+// ---------------------------------------------------------------------------
+// Scoring and assembly.
+// ---------------------------------------------------------------------------
 
-fn natural_chunk<R: Rng>(
-    pools: &[Vec<&'static str>; 3],
-    w: DomainWeights,
-    remaining: usize,
-    used: &HashMap<String, u32>,
-    rng: &mut R,
-) -> Option<String> {
-    if remaining < 25 {
-        return None;
-    }
-    let weights: Vec<f64> = [w.0, w.1, w.2]
+/// Draws candidates until the lesson is long enough, then fills in the digits.
+fn assemble<R: Rng>(req: &GenRequest, pool: Vec<Candidate>, rng: &mut R) -> Generated {
+    // hits[i][k]: how often candidate i contains focus item k.
+    let hits: Vec<Vec<f64>> = pool
         .iter()
-        .zip(pools.iter())
-        .map(|(wt, p)| if p.iter().any(|s| !used.contains_key(*s)) { *wt } else { 0.0 })
+        .map(|c| {
+            let t = c.text();
+            req.focus.iter().map(|(item, _)| count_item(&t, item)).collect()
+        })
         .collect();
-    let d = weighted_index(&weights, rng)?;
-    let fresh: Vec<&&str> = pools[d].iter().filter(|s| !used.contains_key(**s)).collect();
-    fresh.choose(rng).map(|s| s.to_string())
-}
+    let scores = z_scores(&pool, &hits);
+    let freshness: Vec<f64> = pool.iter().map(|c| freshness(&c.ids, req.recent)).collect();
 
-/// 3 to 6 frequency-weighted words (used when no natural chunk fits).
-fn word_run<R: Rng>(words: &[Word], used: &HashMap<String, u32>, rng: &mut R) -> Option<String> {
-    if words.is_empty() {
-        return None;
-    }
-    let n = rng.gen_range(3..=6);
-    let mut run: Vec<String> = Vec::new();
-    for _ in 0..n {
-        let weights: Vec<f64> = words
-            .iter()
-            .map(|w| w.weight / (1.0 + *used.get(&w.text).unwrap_or(&0) as f64 * 3.0))
-            .collect();
-        let i = weighted_index(&weights, rng)?;
-        if run.last() != Some(&words[i].text) {
-            run.push(words[i].text.clone());
-        }
-    }
-    Some(run.join(" "))
-}
-
-/// A unit that contains the focus item, or `None` if no allowed unit can contain it.
-fn targeted_unit<R: Rng>(
-    item: &str,
-    words: &[Word],
-    allowed: &dyn Fn(char) -> bool,
-    used: &HashMap<String, u32>,
-    rng: &mut R,
-) -> Option<String> {
-    let chars: Vec<char> = item.chars().collect();
-    let letterish = |c: char| c.is_ascii_alphabetic();
-    // Which words fit, judged on the word itself.
-    let fits: Box<dyn Fn(&str) -> bool> = match chars.as_slice() {
-        [c] if letterish(*c) => {
-            let c = *c;
-            Box::new(move |w: &str| w.contains(c))
-        }
-        [' ', c] if letterish(*c) => {
-            let c = *c;
-            Box::new(move |w: &str| w.starts_with(c))
-        }
-        [p, ' '] if letterish(*p) => {
-            let p = *p;
-            Box::new(move |w: &str| w.ends_with(p))
-        }
-        [a, b] if letterish(*a) && letterish(*b) => {
-            let s = item.to_string();
-            Box::new(move |w: &str| w.contains(&s))
-        }
-        _ => {
-            // Item involves a digit or symbol: build real-world patterns around words
-            // and keep one that contains the item.
-            for _ in 0..80 {
-                if let Some(tok) = symbol_token(&chars, words, rng) {
-                    if tok.contains(item.trim()) && tok.chars().all(allowed) && fits_edges(&tok, item) {
-                        return Some(tok);
+    let mut covered = vec![0.0f64; req.focus.len()];
+    let mut taken: HashSet<u64> = HashSet::new();
+    let mut picks: Vec<usize> = Vec::new();
+    let mut total = 0usize;
+    // Stop at 85%: one more passage would overshoot by more than it adds.
+    while (total as f64) < req.target_chars as f64 * 0.85 {
+        let room = req.target_chars.saturating_sub(total) + 40;
+        // Items you have already met several times in this lesson matter less now.
+        let need: Vec<f64> = req.focus.iter().zip(&covered).map(|((_, w), n)| w / (1.0 + n / 4.0)).collect();
+        // Averaging several z-scores shrinks their spread (highs and lows cancel out).
+        // Dividing by the root of the summed squares instead of the sum undoes that, so
+        // `strength` means the same thing with one focus item as with four.
+        let need_norm = need.iter().map(|n| n * n).sum::<f64>().sqrt();
+        let weights = |limit: usize| -> Vec<f64> {
+            pool.iter()
+                .enumerate()
+                .map(|(i, c)| {
+                    if c.chars > limit || c.ids.iter().any(|id| taken.contains(id)) {
+                        return 0.0;
                     }
-                }
-            }
-            return None;
+                    let score = if need_norm > 0.0 {
+                        scores[i].iter().zip(&need).map(|(z, n)| z * n).sum::<f64>() / need_norm
+                    } else {
+                        0.0
+                    };
+                    // Longer pieces fill the lesson with fewer jumps between topics.
+                    let fill = (c.chars as f64 / room as f64).min(1.0).sqrt();
+                    c.weight * fill * freshness[i] * (STRENGTH_SCALE * req.strength * score).exp()
+                })
+                .collect()
+        };
+        // If nothing short enough is left, take anything rather than end early.
+        let Some(i) = weighted_index(&weights(room), rng).or_else(|| weighted_index(&weights(usize::MAX), rng)) else {
+            break;
+        };
+        for (n, h) in covered.iter_mut().zip(&hits[i]) {
+            *n += h;
         }
-    };
-    let candidates: Vec<&Word> = words.iter().filter(|w| fits(&w.text)).collect();
-    if candidates.is_empty() {
-        return None;
+        taken.extend(&pool[i].ids);
+        total += pool[i].chars;
+        picks.push(i);
     }
-    // Score = naturalness x (1 + gamma x target density): common words are preferred,
-    // but a word made mostly of the target ("error" for r) beats one where it is a
-    // small part ("information"). Words already used this lesson are penalised.
-    let target = item.trim();
-    let weights: Vec<f64> = candidates
-        .iter()
-        .map(|w| {
-            let n = *used.get(&w.text).unwrap_or(&0) as f64;
-            let hits = w.text.matches(target).count().max(1) as f64;
-            let density = hits * target.chars().count() as f64 / w.text.chars().count() as f64;
-            w.weight.sqrt() * (1.0 + 10.0 * density) / (1.0 + 4.0 * n)
+
+    let mut rows: Vec<String> = Vec::new();
+    let mut breaks = Vec::new();
+    let mut words = 0usize;
+    for row in picks.iter().flat_map(|i| &pool[*i].rows) {
+        words += row.split(' ').count();
+        breaks.push(words - 1);
+        rows.push(row.clone());
+    }
+    breaks.pop(); // no break after the last row
+    let text = rows.join(" ");
+    // Code and the beginner texts contain no slots, only literal characters.
+    let text = if req.domain == Domain::Code { text } else { fill_slots(&text, req, rng) };
+    Generated { text, breaks, used: picks.iter().flat_map(|i| pool[*i].ids.clone()).collect() }
+}
+
+/// Turns the score into odds: at strength 0.6 a candidate one standard deviation richer
+/// than average is about 6 times as likely.
+const STRENGTH_SCALE: f64 = 3.0;
+
+/// Per candidate and focus item: how many standard deviations its hit rate lies above the
+/// pool's average. Rates are per character, so long and short candidates compare fairly,
+/// and dividing by the spread lets a rare `%` and a common `e` count alike.
+fn z_scores(pool: &[Candidate], hits: &[Vec<f64>]) -> Vec<Vec<f64>> {
+    let items = hits.first().map_or(0, Vec::len);
+    let n = pool.len().max(1) as f64;
+    let rate = |i: usize, k: usize| hits[i][k] / pool[i].chars as f64;
+    let stats: Vec<(f64, f64)> = (0..items)
+        .map(|k| {
+            let mean = (0..pool.len()).map(|i| rate(i, k)).sum::<f64>() / n;
+            let var = (0..pool.len()).map(|i| (rate(i, k) - mean).powi(2)).sum::<f64>() / n;
+            (mean, var.sqrt())
         })
         .collect();
-    weighted_index(&weights, rng).map(|i| candidates[i].text.clone())
-}
-
-/// For word-start / word-end items involving a symbol (`" ("`, `"; "`), the token must
-/// begin / end with the right character.
-fn fits_edges(tok: &str, item: &str) -> bool {
-    let cs: Vec<char> = item.chars().collect();
-    match cs.as_slice() {
-        [' ', c] => tok.starts_with(*c),
-        [c, ' '] => tok.ends_with(*c),
-        _ => true,
-    }
-}
-
-const CONTRACTIONS: &[&str] = &[
-    "don't", "it's", "can't", "isn't", "we're", "you're", "that's", "let's", "won't",
-    "didn't", "there's", "i'm", "they're", "doesn't",
-];
-
-/// Builds one real-world pattern token for the non-letter characters in `item`.
-fn symbol_token<R: Rng>(item: &[char], words: &[Word], rng: &mut R) -> Option<String> {
-    let sym = *item.iter().find(|c| !c.is_ascii_alphabetic() && **c != ' ')?;
-    let short: Vec<&Word> = words.iter().filter(|w| w.text.len() <= 7).collect();
-    let pick = |rng: &mut R| -> Option<String> {
-        let weights: Vec<f64> = short.iter().map(|w| w.weight.sqrt()).collect();
-        weighted_index(&weights, rng).map(|i| short[i].text.clone())
-    };
-    // Words are random; the caller retries until the token contains the whole item
-    // (e.g. `"e;"` needs a word ending in `e`), which is cheap for short items.
-    let word = pick(rng)?;
-    let word2 = pick(rng).unwrap_or_else(|| word.clone());
-    let num = |rng: &mut R, must: Option<char>| -> String { number(rng, must) };
-    let tok = match sym {
-        ',' | '.' | ';' | ':' | '?' | '!' => format!("{}{}", word, sym),
-        '\'' => {
-            if rng.gen_bool(0.7) {
-                CONTRACTIONS.choose(rng)?.to_string()
-            } else {
-                format!("'{}'", word)
-            }
-        }
-        '"' => format!("\"{}\"", word),
-        '-' => format!("{}-{}", word, word2),
-        '(' | ')' => format!("({})", word),
-        '[' | ']' => format!("[{}]", word),
-        '{' | '}' => format!("{{{}}}", word),
-        '<' | '>' => format!("<{}>", word),
-        '_' => format!("{}_{}", word, word2),
-        '=' => format!("{}={}", word, num(rng, None)),
-        '+' => format!("{}+{}", num(rng, None), num(rng, None)),
-        '*' => format!("{}*{}", word, num(rng, None)),
-        '/' => format!("{}/{}", word, word2),
-        '\\' => format!("{}\\{}", word, word2),
-        '|' => format!("{}|{}", word, word2),
-        '&' => format!("{}&{}", word, word2),
-        '#' => format!("#{}", word),
-        '@' => format!("@{}", word),
-        '$' => format!("${}", num(rng, None)),
-        '%' => format!("{}%", num(rng, None)),
-        '^' => format!("{}^2", word),
-        '~' => format!("~/{}", word),
-        '`' => format!("`{}`", word),
-        d if d.is_ascii_digit() => num(rng, Some(d)),
-        _ => return None,
-    };
-    Some(tok)
-}
-
-/// A realistic number (a year, a price, a count) that contains `must` if given.
-fn number<R: Rng>(rng: &mut R, must: Option<char>) -> String {
-    let len = rng.gen_range(1..=4);
-    let mut s: String = (0..len)
+    (0..pool.len())
         .map(|i| {
-            let lo = if i == 0 && len > 1 { 1 } else { 0 };
-            char::from(b'0' + rng.gen_range(lo..10) as u8)
+            stats
+                .iter()
+                .enumerate()
+                .map(|(k, (mean, sd))| if *sd > 1e-12 { ((rate(i, k) - mean) / sd).clamp(-3.0, 3.0) } else { 0.0 })
+                .collect()
         })
+        .collect()
+}
+
+/// 1.0 for text you have not typed lately, close to 0 for something you just typed,
+/// recovering as other sentences come after it.
+fn freshness(ids: &[u64], recent: &[u64]) -> f64 {
+    ids.iter()
+        .filter_map(|id| recent.iter().rposition(|r| r == id))
+        .map(|pos| {
+            let age = (recent.len() - pos) as f64 / RECENT_LIMIT as f64;
+            0.01 + 0.4 * age * age
+        })
+        .fold(1.0, f64::min)
+}
+
+/// How many served sentences the profile remembers.
+pub const RECENT_LIMIT: usize = 500;
+
+/// Replaces every `#` with a digit. Half the time it is one of the focus digits (if there
+/// are any), so practising "4" means meeting it in real-looking numbers.
+fn fill_slots<R: Rng>(text: &str, req: &GenRequest, rng: &mut R) -> String {
+    let digits: Vec<char> = req.allowed.iter().copied().filter(char::is_ascii_digit).collect();
+    let wanted: Vec<char> = req
+        .focus
+        .iter()
+        .flat_map(|(item, _)| item.chars())
+        .filter(|c| digits.contains(c))
         .collect();
-    if let Some(d) = must {
-        if !s.contains(d) {
-            let pos = rng.gen_range(0..s.len());
-            if !(pos == 0 && d == '0' && s.len() > 1) {
-                s.replace_range(pos..pos + 1, &d.to_string());
-            } else {
-                s.push(d);
-            }
+    let template: Vec<char> = text.chars().collect();
+    let mut out: Vec<char> = Vec::with_capacity(template.len());
+    for (i, &c) in template.iter().enumerate() {
+        if c != DIGIT_SLOT {
+            out.push(c);
+            continue;
         }
+        // The first digit of a number is never 0, and a number on its own is never 1
+        // ("about 1 months").
+        let first = i == 0 || !matches!(template[i - 1], '.' | ',' | '#' | '0'..='9');
+        let alone = first && !template.get(i + 1).is_some_and(|n| *n == DIGIT_SLOT || n.is_ascii_digit());
+        let fits = |d: &&char| !(first && **d == '0' || alone && **d == '1');
+        let pick = |list: &[char], rng: &mut R| -> Option<char> {
+            let ok: Vec<&char> = list.iter().filter(fits).collect();
+            if ok.is_empty() { None } else { Some(*ok[rng.gen_range(0..ok.len())]) }
+        };
+        let digit = if rng.gen_bool(0.5) { pick(&wanted, rng) } else { None };
+        out.push(digit.or_else(|| pick(&digits, rng)).expect("`usable` guarantees digits for a slot"));
     }
-    s
+    out.into_iter().collect()
 }
 
 /// Picks an index with probability proportional to its weight.
@@ -482,73 +580,153 @@ mod tests {
         s.chars().collect()
     }
 
+    fn everything() -> BTreeSet<char> {
+        (' '..='~').collect()
+    }
+
+    fn focus(items: &[&str]) -> Vec<(String, f64)> {
+        items.iter().map(|s| (s.to_string(), 1.0)).collect()
+    }
+
+    fn request<'a>(allowed: &'a BTreeSet<char>, focus: &'a [(String, f64)], strength: f64, domain: Domain) -> GenRequest<'a> {
+        GenRequest { allowed, focus, strength, domain, target_chars: 280, recent: &[] }
+    }
+
     #[test]
     fn output_never_contains_locked_keys() {
         let mut rng = StdRng::seed_from_u64(7);
-        for allowed in ["etaoin", "etaoinshrdlu", "etaoinshrdlucmfwypvbgkjqxz,.-'(;"] {
+        let targets = focus(&["-", "e;", " t", "th"]);
+        for allowed in ["etaoin", "etaoinshrdlu", "abcdefghijklmnopqrstuvwxyz", "etaoinshrdlucmfwypvbgkjqxz,.-'(;"] {
             let allowed = set(allowed);
-            let focus: Vec<(String, f64)> = ["-", "e;", " t", "th"].iter().map(|s| (s.to_string(), 1.0)).collect();
-            for _ in 0..30 {
-                let req = GenRequest {
-                    allowed: &allowed,
-                    focus: &focus,
-                    density: 0.5,
-                    domains: DomainWeights(0.5, 0.3, 0.2),
-                    target_chars: 200,
-                };
-                let text = generate(&req, &mut rng);
-                assert!(!text.is_empty());
-                assert!(!text.contains("  ") && text.trim() == text);
-                for c in text.chars() {
-                    assert!(c == ' ' || allowed.contains(&c), "locked {:?} in {:?}", c, text);
+            for domain in Domain::ALL {
+                for _ in 0..10 {
+                    let g = generate(&request(&allowed, &targets, 0.5, domain), &mut rng);
+                    assert!(!g.text.is_empty());
+                    assert!(!g.text.contains("  ") && g.text.trim() == g.text);
+                    for c in g.text.chars() {
+                        assert!(c == ' ' || allowed.contains(&c), "locked {:?} in {:?}", c, g.text);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The point of v3: with the alphabet unlocked, every row is a run of whole sentences.
+    #[test]
+    fn full_keyboard_lessons_are_only_whole_sentences() {
+        let mut rng = StdRng::seed_from_u64(21);
+        let all = everything();
+        let targets = focus(&[")", "th", "q", "%"]);
+        for domain in [Domain::Prose, Domain::Finance] {
+            // Compare with digits blanked out, because slots are filled at random.
+            let blank = |s: &str| s.chars().map(|c| if c.is_ascii_digit() || c == '#' { '#' } else { c }).collect::<String>();
+            let known: HashSet<String> = passages(domain).iter().flat_map(|p| &p.sentences).map(|s| blank(s.text)).collect();
+            for _ in 0..40 {
+                let g = generate(&request(&all, &targets, 0.6, domain), &mut rng);
+                assert!(!g.text.contains(DIGIT_SLOT), "unfilled slot in {:?}", g.text);
+                assert!((200..=400).contains(&g.text.len()), "length {} for {:?}", g.text.len(), g.text);
+                let words: Vec<&str> = g.text.split(' ').collect();
+                let mut start = 0;
+                for end in g.breaks.iter().map(|b| b + 1).chain([words.len()]) {
+                    let row = words[start..end].join(" ");
+                    for s in corpus::split_sentences(&row) {
+                        assert!(known.contains(&blank(s)), "not a corpus sentence: {s:?}");
+                    }
+                    start = end;
                 }
             }
         }
     }
 
     #[test]
-    fn density_controls_targeted_share() {
+    fn stronger_targeting_means_more_practice() {
         let mut rng = StdRng::seed_from_u64(3);
-        let allowed: BTreeSet<char> = ('a'..='z').chain(",.'".chars()).collect();
-        let focus = vec![("q".to_string(), 1.0)];
-        let req = |d| GenRequest {
-            allowed: &allowed,
-            focus: &focus,
-            density: d,
-            domains: DomainWeights(1.0, 0.0, 0.0),
-            target_chars: 600,
-        };
-        let count = |t: &str| t.matches('q').count();
-        let lo = count(&generate(&req(0.1), &mut rng));
-        let hi = count(&generate(&req(0.6), &mut rng));
-        assert!(hi > lo * 2, "lo {lo} hi {hi}");
+        let all = everything();
+        for item in ["q", "th", "(", " w", ";", "7"] {
+            let f = focus(&[item]);
+            let mut rate = |strength: f64| -> f64 {
+                let texts: Vec<String> = (0..60).map(|_| generate(&request(&all, &f, strength, Domain::Prose), &mut rng).text).collect();
+                texts.iter().map(|t| count_item(t, item)).sum::<f64>() / texts.iter().map(|t| t.len()).sum::<usize>() as f64
+            };
+            let (none, full) = (rate(0.0), rate(0.6));
+            println!("{item:?}: {:.2} -> {:.2} per 100 characters ({:.1}x)", none * 100.0, full * 100.0, full / none);
+            assert!(full > none * 1.25, "{item:?} {none} -> {full}");
+        }
     }
 
     #[test]
-    fn symbol_targets_use_real_patterns() {
-        let mut rng = StdRng::seed_from_u64(11);
-        let allowed: BTreeSet<char> = ('a'..='z').chain("()%0123456789".chars()).collect();
-        let focus = vec![("(".to_string(), 1.0), ("%".to_string(), 1.0)];
-        let req = GenRequest {
-            allowed: &allowed,
-            focus: &focus,
-            density: 0.6,
-            domains: DomainWeights(1.0, 0.0, 0.0),
-            target_chars: 300,
-        };
-        let text = generate(&req, &mut rng);
-        assert!(text.contains('(') && text.contains('%'), "{text}");
-        for tok in text.split(' ').filter(|t| t.contains('(')) {
-            assert!(tok.starts_with('(') && tok.ends_with(')'), "{tok}");
+    fn recently_typed_sentences_do_not_come_back_soon() {
+        let mut rng = StdRng::seed_from_u64(5);
+        let all = everything();
+        let f = focus(&["th", ")"]);
+        let mut recent: Vec<u64> = Vec::new();
+        let mut repeats = 0;
+        for _ in 0..40 {
+            let g = generate(&GenRequest { recent: &recent, ..request(&all, &f, 0.6, Domain::Prose) }, &mut rng);
+            repeats += g.used.iter().filter(|id| recent.iter().rev().take(80).any(|r| r == *id)).count();
+            recent.extend(&g.used);
         }
+        assert!(repeats <= 3, "{repeats} sentences came back within 80");
+    }
+
+    #[test]
+    fn code_lessons_keep_lines_apart() {
+        let mut rng = StdRng::seed_from_u64(13);
+        let all = everything();
+        let g = generate(&request(&all, &[], 0.0, Domain::Code), &mut rng);
+        assert!(!g.breaks.is_empty());
+        assert!(*g.breaks.last().unwrap() < g.text.split(' ').count() - 1);
+    }
+
+    #[test]
+    fn drills_are_real_phrases_full_of_the_target() {
+        let mut rng = StdRng::seed_from_u64(9);
+        let all = everything();
+        for item in ["x", "ex", ";", "because", "="] {
+            let f = focus(&[item]);
+            let g = drill(&GenRequest { target_chars: 120, ..request(&all, &f, 1.0, Domain::Prose) }, &mut rng);
+            println!("{item}: {}", g.text);
+            assert!(count_item(&g.text, item) >= 3.0, "{item}: {}", g.text);
+        }
+    }
+
+    #[test]
+    fn digit_slots_make_plausible_numbers() {
+        let mut rng = StdRng::seed_from_u64(2);
+        let all = everything();
+        let f = focus(&["4"]);
+        for _ in 0..200 {
+            let t = fill_slots("$#.# in # days, ##0 of #,###", &request(&all, &f, 0.5, Domain::Finance), &mut rng);
+            assert!(!t.contains("$0") && !t.contains("in 1 days") && !t.contains(", 0"), "{t}");
+        }
+    }
+
+    #[test]
+    fn counting_handles_edges_overlaps_and_words() {
+        assert_eq!(count_item("the lll tent", " t"), 2.0);
+        assert_eq!(count_item("the tent", "t "), 1.0);
+        assert_eq!(count_item("lll", "ll"), 2.0);
+        assert_eq!(count_item("\"Because,\" he said, because.", "because"), 2.0);
     }
 
     #[test]
     fn beginners_get_pronounceable_pseudo_words() {
         let mut rng = StdRng::seed_from_u64(1);
-        let allowed = set("etaoin");
-        let words = word_pool(&allowed, &mut rng);
-        assert!(words.len() >= 15);
+        assert!(pseudo_words(&set("etaoin"), 30, &mut rng).len() >= 15);
+    }
+
+    #[test]
+    #[ignore = "prints sample lessons to read by eye: cargo test samples -- --ignored --nocapture"]
+    fn samples() {
+        let mut rng = StdRng::seed_from_u64(99);
+        for letters in ["etaoin", "etaoinshrdlu", "etaoinshrdlucmfwyp.,"] {
+            println!("[{letters}] {}\n", generate(&request(&set(letters), &focus(&["h", "o "]), 0.35, Domain::Prose), &mut rng).text);
+        }
+        for d in Domain::ALL {
+            for _ in 0..3 {
+                println!("[{d:?}] {}\n", generate(&request(&everything(), &focus(&[")", "de", ",", "4"]), 0.6, d), &mut rng).text);
+            }
+        }
     }
 
     #[test]

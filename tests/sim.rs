@@ -150,20 +150,26 @@ fn adaptive_practice_targets_weak_keys_and_learns_faster() {
     // A typist who is slow and error-prone on 'r' and 'h' (both in the first letters).
     let weak = [('r', 0.7, 0.10), ('h', 0.6, 0.08)];
     let weak_keys = ['r', 'h'];
-    let adaptive = run(Typist::new(170.0, &weak), &weak_keys, 30, true, 1);
-    let baseline = run(Typist::new(170.0, &weak), &weak_keys, 30, false, 1);
-    println!(
-        "weak share adaptive {:.3} vs baseline {:.3}; true ms {:.1} vs {:.1}",
-        adaptive.weak_share, baseline.weak_share, adaptive.final_true_ms, baseline.final_true_ms
-    );
-    // r and h are already ~18% of natural text, so the ceiling for extra practice is
-    // low; measured 1.30x at the time of writing.
-    assert!(
-        adaptive.weak_share >= 1.2 * baseline.weak_share,
-        "adaptive should practise weak keys more"
-    );
-    assert!(adaptive.final_true_ms < baseline.final_true_ms, "adaptive should end faster");
-    assert!(sign_changes(&adaptive.densities) <= 6, "density oscillates: {:?}", adaptive.densities);
+    // Four seeds, because one run of 30 short lessons is noisy.
+    let runs: Vec<(RunStats, RunStats)> = (1..=4)
+        .map(|seed| {
+            let go = |adaptive| run(Typist::new(170.0, &weak), &weak_keys, 30, adaptive, seed);
+            (go(true), go(false))
+        })
+        .collect();
+    let mean = |f: &dyn Fn(&(RunStats, RunStats)) -> f64| runs.iter().map(f).sum::<f64>() / runs.len() as f64;
+    let (share, base_share) = (mean(&|r| r.0.weak_share), mean(&|r| r.1.weak_share));
+    let (ms, base_ms) = (mean(&|r| r.0.final_true_ms), mean(&|r| r.1.final_true_ms));
+    println!("weak share adaptive {share:.3} vs baseline {base_share:.3}; true ms {ms:.1} vs {base_ms:.1}");
+    // r and h are already 16% of ordinary English, so there is little room above that.
+    // v2 reached 1.30x by inserting lists of words; v3 only chooses among real phrases and
+    // reaches 1.14x here. With the full keyboard the effect is far larger (see
+    // `stronger_targeting_means_more_practice` in text/generator.rs).
+    assert!(share >= 1.1 * base_share, "adaptive should practise weak keys more");
+    assert!(ms < base_ms, "adaptive should end faster");
+    for (adaptive, _) in &runs {
+        assert!(sign_changes(&adaptive.densities) <= 6, "density oscillates: {:?}", adaptive.densities);
+    }
 }
 
 #[test]

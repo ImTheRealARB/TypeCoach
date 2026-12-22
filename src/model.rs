@@ -84,9 +84,26 @@ impl ThemeName {
     }
 }
 
+/// The three kinds of text a lesson can be made of (the goal mix is a blend of them).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Domain {
+    Prose,
+    Code,
+    Finance,
+}
+
+impl Domain {
+    pub const ALL: [Domain; 3] = [Domain::Prose, Domain::Code, Domain::Finance];
+
+    /// Position in per-domain arrays such as `UserProfile::domain_credit`.
+    pub fn index(self) -> usize {
+        self as usize
+    }
+}
+
 /// Lesson modes. Variant names are persisted, so v1 names stay valid.
 /// - `Adaptive`: practise what costs you the most WPM on your goal mix.
-/// - `Code` / `Finance`: adaptive, but the goal text is 100% code or finance.
+/// - `Prose` / `Code` / `Finance`: adaptive, but only that kind of text.
 /// - `Sniper`: v1 name, now treated as adaptive with maximum focus density.
 /// - `Timed*`: untargeted natural text, used as the real-world benchmark.
 /// - `Custom`: the user's own text.
@@ -103,6 +120,7 @@ pub enum DrillMode {
     Timed60,
     Custom,
     Drill,
+    Prose,
 }
 
 impl DrillMode {
@@ -117,6 +135,7 @@ impl DrillMode {
             DrillMode::Timed60 => "test 60s",
             DrillMode::Custom => "custom",
             DrillMode::Drill => "drill",
+            DrillMode::Prose => "prose",
         }
     }
 
@@ -137,7 +156,7 @@ impl DrillMode {
     pub fn steers_controller(self) -> bool {
         matches!(
             self,
-            DrillMode::Adaptive | DrillMode::Code | DrillMode::Finance | DrillMode::Sniper
+            DrillMode::Adaptive | DrillMode::Prose | DrillMode::Code | DrillMode::Finance | DrillMode::Sniper
         )
     }
 }
@@ -336,6 +355,21 @@ impl GoalMix {
             finance: self.finance / total,
         })
     }
+
+    /// Share of one domain.
+    pub fn share(self, d: Domain) -> f64 {
+        match d {
+            Domain::Prose => self.prose,
+            Domain::Code => self.code,
+            Domain::Finance => self.finance,
+        }
+    }
+
+    /// A goal that is 100% one kind of text.
+    pub fn only(d: Domain) -> GoalMix {
+        let on = |x: Domain| if x == d { 1.0 } else { 0.0 };
+        GoalMix { prose: on(Domain::Prose), code: on(Domain::Code), finance: on(Domain::Finance) }
+    }
 }
 
 /// Key sound in the GUI, synthesised with Web Audio (no audio files, no dependencies).
@@ -426,6 +460,23 @@ pub struct UserProfile {
     /// Best Net WPM per mode label (v2 personal bests).
     #[serde(default)]
     pub best_wpm: BTreeMap<String, f64>,
+    /// Target lesson length in seconds.
+    #[serde(default = "default_lesson_secs")]
+    pub lesson_secs: u32,
+    /// Fingerprints of recently served sentences (newest last), so text stays fresh.
+    #[serde(default)]
+    pub recent_sentences: Vec<u64>,
+    /// Focus items of the last few lessons (newest last), so targets rotate.
+    #[serde(default)]
+    pub recent_focus: Vec<Vec<String>>,
+    /// Running balance per domain (prose, code, finance): the domain owed the most text
+    /// goes next, which keeps lessons in the goal mix without random streaks.
+    #[serde(default)]
+    pub domain_credit: [f64; 3],
+}
+
+fn default_lesson_secs() -> u32 {
+    45
 }
 
 fn default_track() -> Track {
@@ -493,6 +544,9 @@ pub struct SessionRecord {
     pub projected_wpm: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unlocked: Option<char>,
+    /// Kind of text, when the lesson was made of one kind (rows since v0.2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domain: Option<Domain>,
 }
 
 /// Why an item is in a lesson.
@@ -514,8 +568,12 @@ pub struct FocusItem {
     /// A key (`"-"`) or a transition (`"e;"`, `" t"` = word start t).
     pub item: String,
     pub kind: FocusKind,
-    /// Estimated WPM gain on the goal mix if this item were typed at par.
+    /// Estimated WPM gain on this lesson's kind of text if the item were typed at par.
     pub wpm_cost: f64,
+    /// How often the lesson text contains it, and how that compares with ordinary text
+    /// of the same kind (2.0 = twice as often as usual).
+    pub hits: u32,
+    pub lift: f64,
 }
 
 /// A generated lesson ready to type.
@@ -537,4 +595,11 @@ pub struct LessonPlan {
     pub pack: Option<(usize, usize)>,
     /// Text replacements made while cleaning custom text (`’` typed as `'`).
     pub replaced: Vec<(char, char)>,
+    /// Kind of text, if the lesson is made of one kind.
+    pub domain: Option<Domain>,
+    /// Word indexes after which the display starts a new row (between code lines and
+    /// between unrelated passages). Purely visual: you still type one space.
+    pub breaks: Vec<usize>,
+    /// True when the same text is typed again; it cannot set a personal best.
+    pub repeat: bool,
 }

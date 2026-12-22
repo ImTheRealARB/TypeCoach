@@ -80,7 +80,8 @@ export class Keyboard {
       c.style.removeProperty('--heat');
       c.classList.toggle('heat', v != null);
       if (v != null) c.style.setProperty('--heat', v.toFixed(3));
-      c.title = titles.get(id) || '';
+      if (titles.has(id)) c.dataset.tip = titles.get(id);
+      else delete c.dataset.tip;
     }
   }
 }

@@ -7,10 +7,11 @@
 //!
 //! Binds to 127.0.0.1 only, so the profile is never exposed to the network.
 
+use crate::analytics;
 use crate::coach::{self, LessonRequest};
 use crate::engine::priority::{self, FeatureCost, ItemReport};
 use crate::layout::{key_info, physical_layout, KeyInfo, LayoutId, PhysicalLayout, Scope, Shortcut, SHORTCUTS};
-use crate::model::{DrillMode, GoalMix, InputMode, LessonPlan, SoundProfile, ThemeName, UserProfile};
+use crate::model::{Domain, DrillMode, GoalMix, InputMode, LessonPlan, SessionRecord, SoundProfile, ThemeName, UserProfile};
 use crate::session::RawInput;
 use crate::storage::{self, KeylogEntry, ProfileLock};
 use chrono::Utc;
@@ -23,6 +24,8 @@ use tiny_http::{Header, Method, Request, Response, Server};
 
 const PORT_START: u16 = 4173;
 const PORT_END: u16 = 4183;
+/// How many lessons of raw input the word analysis looks at.
+const KEYLOG_LESSONS: usize = 200;
 
 /// Assets built into the binary (so `cargo install` gives one self-contained exe).
 const ASSETS: &[(&str, &str, &str)] = &[
@@ -34,6 +37,9 @@ const ASSETS: &[(&str, &str, &str)] = &[
     ("/js/results.js", "text/javascript; charset=utf-8", include_str!("../web/js/results.js")),
     ("/js/insights.js", "text/javascript; charset=utf-8", include_str!("../web/js/insights.js")),
     ("/js/keyboard.js", "text/javascript; charset=utf-8", include_str!("../web/js/keyboard.js")),
+    ("/js/settings.js", "text/javascript; charset=utf-8", include_str!("../web/js/settings.js")),
+    ("/js/charts.js", "text/javascript; charset=utf-8", include_str!("../web/js/charts.js")),
+    ("/js/dom.js", "text/javascript; charset=utf-8", include_str!("../web/js/dom.js")),
     ("/js/sound.js", "text/javascript; charset=utf-8", include_str!("../web/js/sound.js")),
     ("/js/palette.js", "text/javascript; charset=utf-8", include_str!("../web/js/palette.js")),
 ];
@@ -50,6 +56,8 @@ pub struct GuiOptions {
 struct WebState {
     dir: PathBuf,
     profile: UserProfile,
+    /// Every finished lesson, oldest first (kept in memory so no request re-reads them).
+    sessions: Vec<SessionRecord>,
     /// Plans handed out and not yet completed, by id (only the newest few are kept).
     pending: HashMap<String, LessonPlan>,
     pending_order: Vec<String>,
@@ -65,11 +73,13 @@ pub fn run_gui_server(dir: PathBuf, lock: ProfileLock, options: GuiOptions) -> R
     let mut profile = storage::load_or_create_profile(&dir)?;
     coach::prepare(&mut profile, Utc::now());
     storage::save_profile(&dir, &profile)?;
+    let sessions = storage::load_all_sessions(&dir)?;
     let (server, port) = bind(options.port)?;
     let url = format!("http://127.0.0.1:{}", port);
     let mut state = WebState {
         dir,
         profile,
+        sessions,
         pending: HashMap::new(),
         pending_order: Vec::new(),
         last_completed: None,
@@ -143,6 +153,9 @@ struct StateDto {
     longest_streak: u32,
     best_wpm: std::collections::BTreeMap<String, f64>,
     projected_wpm: f64,
+    /// What you really type at (median of the last lessons), and the change.
+    summary: analytics::Summary,
+    lesson_secs: u32,
     unlocked: Vec<char>,
     newest_key: Option<char>,
     next_key: Option<char>,
@@ -165,7 +178,8 @@ struct HistoryPoint {
     mode: &'static str,
     net: f64,
     acc: f64,
-    projected: Option<f64>,
+    secs: f64,
+    domain: Option<Domain>,
 }
 
 #[derive(Serialize)]
@@ -181,6 +195,9 @@ struct AnalyticsDto {
     unlock_order: Vec<(char, bool)>,
     history: Vec<HistoryPoint>,
     due: usize,
+    summary: analytics::Summary,
+    days: Vec<analytics::Day>,
+    words: Vec<analytics::TroubleWord>,
 }
 
 fn state_dto(s: &WebState) -> StateDto {
@@ -204,6 +221,8 @@ fn state_dto(s: &WebState) -> StateDto {
         longest_streak: p.longest_streak,
         best_wpm: p.best_wpm.clone(),
         projected_wpm: priority::projected_wpm(&p.skill, &p.goal),
+        summary: analytics::summary(&s.sessions),
+        lesson_secs: p.lesson_secs,
         unlocked: p.skill.unlocked.iter().copied().collect(),
         newest_key: p.skill.newest_key(),
         next_key: next,
@@ -242,14 +261,20 @@ fn analytics_dto(s: &WebState) -> Result<AnalyticsDto, String> {
     confusions.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
     confusions.truncate(12);
     let order = crate::engine::skill::unlock_order(&p.goal);
-    let history = storage::load_recent_sessions(&s.dir, 300)?
-        .into_iter()
+    let mut words = analytics::trouble_words(
+        &storage::load_recent_keylog(&s.dir, KEYLOG_LESSONS)?,
+        p.skill.correction_cost(),
+    )?;
+    words.truncate(15);
+    let history = s.sessions[s.sessions.len().saturating_sub(300)..]
+        .iter()
         .map(|r| HistoryPoint {
             t: r.timestamp.to_rfc3339(),
             mode: r.mode.label(),
             net: r.metrics.net_wpm,
             acc: r.metrics.accuracy_pct,
-            projected: r.projected_wpm,
+            secs: r.metrics.duration_secs,
+            domain: r.domain,
         })
         .collect();
     Ok(AnalyticsDto {
@@ -264,6 +289,9 @@ fn analytics_dto(s: &WebState) -> Result<AnalyticsDto, String> {
         confusions,
         unlock_order: order.iter().map(|c| (*c, p.skill.unlocked.contains(c))).collect(),
         history,
+        summary: analytics::summary(&s.sessions),
+        days: analytics::days(&s.sessions),
+        words,
     })
 }
 
@@ -287,6 +315,7 @@ struct SettingsBody {
     show_keyboard: Option<bool>,
     scope: Option<Scope>,
     goal: Option<GoalMix>,
+    lesson_secs: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -303,11 +332,11 @@ fn handle(mut req: Request, s: &mut WebState) {
     let url = req.url().split('?').next().unwrap_or("/").to_string();
     let method = req.method().clone();
     let result: Result<Reply, (u16, String)> = match (&method, url.as_str()) {
+        _ if !is_local(&req) => Err((403, "Only the TypeCoach page itself may use this server.".to_string())),
         (Method::Get, "/api/state") => Ok(json(&state_dto(s))),
         (Method::Get, "/api/meta") => Ok(json(&meta_dto())),
         (Method::Get, "/api/analytics") => analytics_dto(s).map(|a| json(&a)).map_err(|e| (500, e)),
-        (Method::Get, "/api/export.csv") => storage::load_all_sessions(&s.dir)
-            .and_then(|rows| storage::export_sessions_csv(&rows, None))
+        (Method::Get, "/api/export.csv") => storage::export_sessions_csv(&s.sessions, None)
             .map(|csv| Reply { code: 200, ctype: "text/csv; charset=utf-8", body: csv })
             .map_err(|e| (500, e)),
         (Method::Post, "/api/lesson") => body::<LessonRequest>(&mut req).and_then(|r| lesson(s, r)),
@@ -337,6 +366,23 @@ fn handle(mut req: Request, s: &mut WebState) {
         .with_header(header)
         .with_header(no_cache);
     let _ = req.respond(response);
+}
+
+/// Listening on 127.0.0.1 keeps other computers out, but not other *websites* open in the
+/// same browser: any page can send requests to localhost. Browsers attach the page's
+/// address (`Origin`) and the address they think they talk to (`Host`), so both must be
+/// this machine.
+fn is_local(req: &Request) -> bool {
+    let header = |name: &'static str| {
+        req.headers().iter().find(|h| h.field.equiv(name)).map(|h| h.value.as_str().to_string())
+    };
+    let local = |authority: &str| {
+        let host = authority.rsplit_once(':').map_or(authority, |(h, _)| h);
+        matches!(host, "127.0.0.1" | "localhost")
+    };
+    let host_ok = header("Host").is_some_and(|h| local(&h));
+    let origin_ok = header("Origin").is_none_or(|o| o.strip_prefix("http://").is_some_and(local));
+    host_ok && origin_ok
 }
 
 struct Reply {
@@ -405,6 +451,7 @@ fn retry(s: &mut WebState, b: RetryBody) -> Result<Reply, (u16, String)> {
     plan.id = format!("{}-r{}", b.id.split("-r").next().unwrap_or(&b.id), Utc::now().timestamp_millis() % 100_000);
     // Re-typing a pack passage must not advance the pack twice.
     plan.pack = None;
+    plan.repeat = true;
     remember(s, plan.clone());
     Ok(json(&plan))
 }
@@ -412,6 +459,8 @@ fn retry(s: &mut WebState, b: RetryBody) -> Result<Reply, (u16, String)> {
 #[derive(Serialize)]
 struct CompleteReply<'a> {
     outcome: &'a coach::LessonOutcome,
+    /// Your recent speed and accuracy before this lesson.
+    before: analytics::Summary,
     state: StateDto,
 }
 
@@ -427,6 +476,9 @@ fn complete(s: &mut WebState, b: CompleteBody) -> Result<Reply, (u16, String)> {
     s.pending.remove(&b.id);
     s.last_completed = Some(plan.clone());
     storage::append_session_record(&s.dir, &outcome.record).map_err(|e| (500, e))?;
+    // What you compare a result with is your level *before* it.
+    let before = analytics::summary(&s.sessions);
+    s.sessions.push(outcome.record.clone());
     storage::append_keylog(
         &s.dir,
         &KeylogEntry {
@@ -438,13 +490,19 @@ fn complete(s: &mut WebState, b: CompleteBody) -> Result<Reply, (u16, String)> {
         },
     )
     .map_err(|e| (500, e))?;
-    Ok(json(&CompleteReply { outcome: &outcome, state: state_dto(s) }))
+    Ok(json(&CompleteReply { outcome: &outcome, before, state: state_dto(s) }))
 }
 
 fn settings(s: &mut WebState, b: SettingsBody) -> Result<Reply, (u16, String)> {
     let p = &mut s.profile;
     if let Some(g) = b.goal {
         p.goal = g.normalized().map_err(|e| (400, e))?;
+    }
+    if let Some(secs) = b.lesson_secs {
+        if !(15..=180).contains(&secs) {
+            return Err((400, "Lesson length must be between 15 and 180 seconds.".to_string()));
+        }
+        p.lesson_secs = secs;
     }
     if let Some(v) = b.theme {
         p.theme = v;
@@ -494,12 +552,17 @@ mod tests {
     use std::net::TcpStream;
 
     fn call(port: u16, method: &str, path: &str, body: &str) -> (u16, String) {
+        call_from(port, method, path, body, "http://localhost")
+    }
+
+    fn call_from(port: u16, method: &str, path: &str, body: &str, origin: &str) -> (u16, String) {
         let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
         write!(
             stream,
-            "{} {} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            "{} {} HTTP/1.1\r\nHost: localhost\r\nOrigin: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
             method,
             path,
+            origin,
             body.len(),
             body
         )
@@ -521,6 +584,7 @@ mod tests {
         let mut state = WebState {
             dir: dir.clone(),
             profile: storage::new_profile(),
+            sessions: Vec::new(),
             pending: HashMap::new(),
             pending_order: Vec::new(),
             last_completed: None,
@@ -529,7 +593,7 @@ mod tests {
             _lock: lock,
         };
         let worker = std::thread::spawn(move || {
-            for _ in 0..7 {
+            for _ in 0..9 {
                 let req = server.recv().unwrap();
                 handle(req, &mut state);
             }
@@ -549,6 +613,10 @@ mod tests {
         // Completing the same lesson twice is refused.
         assert_eq!(call(port, "POST", "/api/complete", &body).0, 409);
         assert_eq!(call(port, "GET", "/api/analytics", "").0, 200);
+        // Another website in the same browser is refused.
+        assert_eq!(call_from(port, "POST", "/api/settings", "{}", "https://evil.example").0, 403);
+        let (code, state) = call(port, "POST", "/api/settings", "{\"lesson_secs\":90}");
+        assert!(code == 200 && state.contains("\"lesson_secs\":90"), "{state}");
         worker.join().unwrap();
         assert_eq!(storage::load_all_sessions(&dir).unwrap().len(), 1);
         let _ = std::fs::remove_dir_all(dir);

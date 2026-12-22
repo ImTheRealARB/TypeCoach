@@ -1,0 +1,44 @@
+// Finance passages: analyst notes, results write-ups, market comments, valuation notes.
+// Same format as prose.txt: one passage per line, "#" is a random digit. All companies
+// and figures are invented.
+
+Revenue grew 1#% year on year to $#.# billion, helped by higher prices and a weaker currency. Volumes were flat. Strip out the currency effect and the underlying growth was closer to #%.
+Gross margin expanded ##0 basis points to 4#.#% as input costs eased. Management expects about half of that gain to last. We think even that is optimistic, because competitors are already cutting prices.
+The company guided for EBITDA margins of 22-24% next year. That would be a record. It also assumes that the new plant runs at full capacity from the first quarter, which rarely happens.
+Net debt fell to 1.#x EBITDA after the rights issue. The balance sheet is no longer the main worry. The question now is whether the core business can earn more than its cost of capital.
+The stock trades at 2#x forward earnings, against a five-year average of 1#x. Some of that premium is deserved: returns are higher and debt is lower. The rest depends on growth that hasn't shown up yet.
+Free cash flow of $##0 million covered the dividend #.# times. Capital spending should fall next year as the warehouse project ends. That leaves room for a buyback, although management has not promised one.
+Bond yields rose 1# basis points after the inflation print. Banks gained, builders fell, and the currency barely moved. Traders now expect the first rate cut in the second half of the year.
+The central bank held its policy rate at 6.50% for the fourth meeting in a row. The statement dropped the word "patient", and that was enough to move the market. Two members voted for a cut.
+We value the company at Rs #,##0 per share using a discounted cash flow model. The key inputs are a WACC of 1#.#% and terminal growth of 5%. A one-point change in either moves the answer by roughly a fifth.
+The IPO was priced at Rs ##0 per share, a 1#% discount to listed peers. Most of the issue is an offer for sale, so the company itself receives very little. Investors should ask why the founders are selling now.
+Working capital days improved from 7# to 6# over two years. Customers are paying faster, and there is less stock sitting in the warehouse. It isn't exciting, but it released more cash than the new product did.
+Operating leverage cuts both ways. When sales rise 10%, profit might rise by 30%; when they fall, the maths is just as brutal. Check the share of fixed costs before you fall in love with the margin.
+Same-store sales grew #.#%, ahead of the #% consensus. Footfall was down slightly, but people bought more per visit. The company opened ## stores in the quarter and closed 6.
+Interest cover dropped below 2x as rates climbed. The loans were cheap when they were signed, but $##0 million has to be refinanced by March. At today's rates, that would wipe out most of the profit.
+The acquisition adds about #% to earnings in year one, before any savings. It is mostly funded with debt. If the promised synergies slip by a year, the deal looks expensive.
+Inflation eased to 4.#% in October from 5.#% a month earlier. Food prices did most of the work. Core inflation, which leaves out food and fuel, hardly moved.
+Return on equity averaged 1#% across the cycle, but look at how it was earned. Leverage explains nearly half of it. A bank with thinner margins and less debt may be the safer choice.
+The fund returned 1#.#% against 1#.#% for its benchmark. Three stocks produced almost all of the difference. That might be skill, but the sample is far too small to say.
+Credit spreads widened by ## basis points during the sell-off. Companies with weak balance sheets were hit first, as usual. High-quality borrowers barely noticed.
+The rupee weakened to 8#.# against the dollar. That helps exporters who bill in dollars and hurts anyone who imports oil. The central bank is thought to have sold about $# billion to slow the move.
+A P/E ratio of 2# tells you what people are paying, not what they are getting. Two companies can trade on the same multiple with very different debt, growth, and cash flow. Use it to ask questions, not to answer them.
+Cost of equity = risk-free rate + beta * equity risk premium. The formula looks precise, but every input is an estimate. That's why we show a range instead of a single number.
+Segment profit rose to Rs #,### crore on strong export demand. The domestic business lost money for the second quarter running. We would like to hear a plan for it on the next call.
+Promoters have pledged #.#% of their stake as collateral. It's a small number, but it has doubled in a year. If the share price drops sharply, lenders can sell, and that tends to make things worse.
+Short interest rose to #.#% of the free float. That can mean smart investors have spotted a problem. It can also mean a crowded trade, which gets painful if the results are merely decent.
+Dividend yield is 3.#% at the current price of $##.##. The payout ratio is 8#%, so there isn't much room for error. A flat dividend would be more sensible than a small increase.
+Our base case assumes revenue growth of 1#% and a stable margin. In the bear case, growth halves and the margin drops by 2 points. Even then, the company covers its interest and doesn't need new equity.
+The board approved a buyback of up to $# billion at a 10% premium. Buybacks create value only when the shares are cheap. At 3#x earnings, we aren't convinced that they are.
+Unit economics improved again this quarter. It now costs $## to win a customer who brings in $##0 over two years. Churn is the number to watch: at #% a month, that maths stops working.
+The company raised $##0 million through a five-year note at #.###%. Demand was strong, with orders of more than 3x the amount on offer. The money will repay a loan due in June.
+Order inflows of Rs ##,##0 crore were up ##% on last year. The order book now covers almost three years of sales. Execution is the risk, since two big projects are already running late.
+Depreciation is a real cost, even though no cash leaves the business this year. The cash left when the machine was bought. Ignore it for long enough and you'll be surprised by the next one.
+Diversification is the only free lunch, but it isn't unlimited. In a panic, assets that normally move apart start to fall together. That is exactly when you were counting on them.
+The auditor raised two issues: revenue booked too early, and a loan to a related party. Neither is large. Both are the kind of thing that tends to grow when nobody asks about it.
+Book value per share is $##.##, so the stock trades at #.#x book. For a lender that earns 1#% on equity, that seems fair. For one with rising bad loans, it isn't cheap at all.
+Fees fell 0.##% after the regulator capped expense ratios. Small funds will feel it most. Over thirty years, though, that saving is worth more to an investor than picking the right manager.
+Shares fell #% after the results, even though profit beat estimates. The guidance was the problem. Management now expects sales to grow 4-6%, down from 8% three months ago.
+What would change our mind? Two quarters of real volume growth, or a clear plan to bring debt under $#00 million. Until then, we stay neutral.
+Subscription revenue makes up 6#% of the total, up from 4#% two years ago. It is steadier, and customers rarely leave once their data is inside. That justifies a higher multiple, within reason.
+Oil fell below $## a barrel for the first time since spring. Airlines and paint makers should benefit within a quarter. Producers will cut spending, but usually later than they ought to.

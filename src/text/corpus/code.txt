@@ -1,0 +1,253 @@
+//! Code snippets. A blank line separates snippets; lines inside one snippet belong
+//! together and are served in order, each on its own row in the GUI.
+//!
+//! Lines are written without indentation (you type words and single spaces, and an editor
+//! adds the indentation for you anyway). Nothing here is a digit slot: "#" is just "#".
+//! A comment line must start with "//!" so real "//" comments can be practised.
+
+let total: f64 = items.iter().map(|x| x.price).sum();
+if total > limit {
+println!("over budget by {:.2}", total - limit);
+}
+
+fn read_config(path: &str) -> Result<Config, String> {
+let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+serde_json::from_str(&text).map_err(|e| format!("{}: {}", path, e))
+}
+
+let mut counts: HashMap<String, u32> = HashMap::new();
+for word in text.split_whitespace() {
+*counts.entry(word.to_lowercase()).or_insert(0) += 1;
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Point { pub x: f64, pub y: f64 }
+impl Point {
+pub fn distance(&self, other: &Point) -> f64 {
+((self.x - other.x).powi(2) + (self.y - other.y).powi(2)).sqrt()
+}
+
+match result {
+Ok(value) => println!("got {}", value),
+Err(e) if attempts < 3 => { attempts += 1; }
+Err(e) => return Err(e.into()),
+}
+
+#[test]
+fn parses_empty_input() {
+assert_eq!(parse(""), Ok(vec![]));
+assert!(parse("a,,b").is_err());
+}
+
+def mean(values):
+if not values:
+raise ValueError("mean of an empty list")
+return sum(values) / len(values)
+
+import pandas as pd
+df = pd.read_csv("prices.csv", parse_dates=["date"])
+df["returns"] = df["close"].pct_change()
+print(df.groupby("ticker")["returns"].mean().head(10))
+
+with open(path, "r", encoding="utf-8") as f:
+rows = [json.loads(line) for line in f if line.strip()]
+print(f"{len(rows)} rows loaded")
+
+def daily_volatility(returns, window=20):
+rolling = returns.rolling(window).std()
+return rolling * (252 ** 0.5)
+
+try:
+response = requests.get(url, timeout=10)
+response.raise_for_status()
+except requests.HTTPError as err:
+print(f"request failed: {err}")
+
+squares = [n ** 2 for n in range(10) if n % 2 == 0]
+total = sum(squares)
+assert total == 120, f"expected 120, got {total}"
+
+class Account:
+def __init__(self, owner, balance=0):
+self.owner = owner
+self.balance = balance
+def deposit(self, amount):
+self.balance += amount
+
+@app.get("/users/{user_id}")
+def get_user(user_id: int):
+user = db.get(user_id)
+return {"id": user.id, "name": user.name}
+
+model = LinearRegression()
+model.fit(X_train, y_train)
+score = model.score(X_test, y_test)
+print("R^2:", round(score, 3))
+
+const [count, setCount] = useState(0);
+useEffect(() => {
+document.title = `${count} clicks`;
+}, [count]);
+
+export async function getUser(id) {
+const res = await fetch(`/api/users/${id}`);
+if (!res.ok) throw new Error(`HTTP ${res.status}`);
+return res.json();
+}
+
+const total = cart.reduce((sum, item) => sum + item.price * item.qty, 0);
+const label = total > 0 ? `$${total.toFixed(2)}` : "empty";
+
+const byId = new Map(users.map((u) => [u.id, u]));
+const names = orders.map((o) => byId.get(o.userId)?.name ?? "unknown");
+
+button.addEventListener("click", (event) => {
+event.preventDefault();
+list.classList.toggle("open");
+});
+
+function debounce(fn, ms = 200) {
+let timer;
+return (...args) => {
+clearTimeout(timer);
+timer = setTimeout(() => fn(...args), ms);
+};
+}
+
+interface User {
+id: number;
+name: string;
+email?: string;
+roles: Array<"admin" | "editor" | "viewer">;
+}
+
+type Result<T> = { ok: true; value: T } | { ok: false; error: string };
+const parsed: Result<number> = parseAge(input);
+if (!parsed.ok) return showError(parsed.error);
+
+for (let i = 0; i < rows.length; i++) {
+if (rows[i].id !== id) continue;
+rows.splice(i, 1);
+break;
+}
+
+SELECT name, SUM(amount) AS total
+FROM orders
+WHERE created_at >= '2026-01-01' AND status = 'paid'
+GROUP BY name
+ORDER BY total DESC;
+
+SELECT c.name, COUNT(*) AS orders
+FROM customers c
+LEFT JOIN orders o ON o.customer_id = c.id
+GROUP BY c.name HAVING COUNT(*) > 5;
+
+UPDATE accounts SET balance = balance - 100 WHERE id = 42;
+INSERT INTO log (account_id, note) VALUES (42, 'withdrawal');
+
+git checkout -b fix/empty-input
+git add src/parser.rs tests/parser.rs
+git commit -m "fix: handle empty input"
+git push -u origin fix/empty-input
+
+git log --oneline -10
+git diff main...HEAD --stat
+git rebase main && cargo test
+
+npm create vite@latest my-app -- --template react
+cd my-app && npm install
+npm run dev -- --port 3000
+
+docker build -t api:latest .
+docker run --rm -p 8080:80 -e LOG_LEVEL=debug api:latest
+docker logs -f $(docker ps -q | head -1)
+
+find . -name "*.py" | xargs grep -n "TODO" | sort | uniq -c
+cat access.log | awk '{print $1}' | sort | uniq -c | sort -rn | head
+
+cp ~/.bashrc ~/.bashrc.bak
+echo 'export PATH="$HOME/bin:$PATH"' >> ~/.bashrc
+source ~/.bashrc
+
+python -m venv .venv
+pip install -r requirements.txt
+pytest -q --maxfail=1
+
+if err != nil {
+return fmt.Errorf("load %s: %w", path, err)
+}
+defer file.Close()
+
+func Max[T int | float64](a, b T) T {
+if a > b { return a }
+return b
+}
+
+int main(void) {
+int x = 7, *p = &x;
+printf("%d %d\n", *p, x << 1);
+return 0;
+}
+
+while (left <= right) {
+int mid = left + (right - left) / 2;
+if (nums[mid] == target) return mid;
+if (nums[mid] < target) left = mid + 1;
+else right = mid - 1;
+}
+
+.card {
+display: flex;
+gap: 12px;
+padding: 16px 20px;
+border: 1px solid #e5e7eb;
+border-radius: 8px;
+}
+
+.button:hover { background: #2563eb; color: #fff; }
+@media (max-width: 640px) { .sidebar { display: none; } }
+
+<form action="/login" method="post">
+<label for="email">Email</label>
+<input id="email" name="email" type="email" required>
+<button type="submit">Sign in</button>
+</form>
+
+{
+"name": "typecoach",
+"version": "1.2.0",
+"scripts": { "build": "vite build", "test": "vitest run" }
+}
+
+const EMAIL = /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i;
+if (!EMAIL.test(value)) errors.push("Enter a valid email");
+
+let flags = READ | WRITE;
+flags &= !WRITE;
+let is_odd = n & 1 == 1;
+let toggled = mask ^ 0xff;
+
+name: CI
+on: [push, pull_request]
+jobs:
+test:
+runs-on: ubuntu-latest
+steps:
+- uses: actions/checkout@v4
+- run: cargo test --release
+
+// Retry with a longer wait each time: 1s, 2s, 4s.
+for attempt in 0..3 {
+if send(&request).is_ok() { return Ok(()); }
+sleep(Duration::from_secs(1 << attempt));
+}
+
+# Keep only the rows from this year.
+recent = df[df["date"].dt.year == 2026]
+top = recent.sort_values("volume", ascending=False).iloc[:5]
+print(top[["ticker", "volume"]].to_string(index=False))
+
+=SUM(B2:B13)
+=IF(C2>0, B2/C2, "n/a")
+=VLOOKUP(A2, Prices!$A$2:$D$500, 4, FALSE)
+=ROUND((D2-D1)/D1*100, 1) & "%"

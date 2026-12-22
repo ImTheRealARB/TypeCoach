@@ -28,3 +28,8 @@ chrono = { version = "0.4", features = ["serde"] }
 dirs = "5"
 # tiny_http provides a tiny synchronous HTTP/1.1 server for the localhost GUI without async runtime bloat.
 tiny_http = "0.12"
+
+# Light optimisation for debug builds and tests: the simulation tests score thousands of
+# sentences, and unoptimised Rust makes that about ten times slower.
+[profile.dev]
+opt-level = 1

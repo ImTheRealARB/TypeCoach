@@ -242,6 +242,24 @@ pub fn append_keylog(dir: &Path, entry: &KeylogEntry) -> Result<(), String> {
     append_line(&keylog_path(dir), entry)
 }
 
+/// The newest `limit` input logs, oldest first. Only those lines are parsed, because the
+/// file grows by about 6 KB per lesson.
+pub fn load_recent_keylog(dir: &Path, limit: usize) -> Result<Vec<KeylogEntry>, String> {
+    let path = keylog_path(dir);
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    let text = fs::read_to_string(&path).map_err(|e| format!("Failed to read '{}': {}", path.display(), e))?;
+    let lines: Vec<(usize, &str)> = text.lines().enumerate().filter(|(_, l)| !l.trim().is_empty()).collect();
+    lines[lines.len().saturating_sub(limit)..]
+        .iter()
+        .map(|(i, l)| {
+            serde_json::from_str(l)
+                .map_err(|e| format!("Line {} of '{}' is corrupted ({}). Fix or delete that line.", i + 1, path.display(), e))
+        })
+        .collect()
+}
+
 /// Every session row, oldest first. A corrupt line is an error naming the line.
 pub fn load_all_sessions(dir: &Path) -> Result<Vec<SessionRecord>, String> {
     let path = sessions_path(dir);
@@ -266,12 +284,6 @@ pub fn load_all_sessions(dir: &Path) -> Result<Vec<SessionRecord>, String> {
         out.push(rec);
     }
     Ok(out)
-}
-
-pub fn load_recent_sessions(dir: &Path, limit: usize) -> Result<Vec<SessionRecord>, String> {
-    let all = load_all_sessions(dir)?;
-    let skip = all.len().saturating_sub(limit);
-    Ok(all.into_iter().skip(skip).collect())
 }
 
 /// RFC 4180 CSV of the session history.

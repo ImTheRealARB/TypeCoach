@@ -1,18 +1,112 @@
 //! The text TypeCoach draws lessons from. All of it is written for this project.
 //!
-//! Three "domains" match the goal mix the user sets (prose / code / finance):
-//! - `WORDS`: common English words in rough frequency order. A word's position is its
-//!   "rank"; `zipf_weight(rank)` turns rank into a sampling weight, because word use
-//!   follows Zipf's law (the 2nd most common word appears about half as often as the 1st).
-//! - `PROSE`, `CODE`, `FINANCE`: whole sentences or code lines. Real text is the point:
-//!   practising natural chunks transfers to real typing far better than random strings.
+//! The text itself lives in three plain files that anyone can edit without touching Rust:
+//! `corpus/prose.txt`, `corpus/finance.txt` and `corpus/code.txt` (format rules are at the
+//! top of each file). They match the goal mix the user sets (prose / code / finance).
+//!
+//! A file is a list of *passages*; a passage is a list of *sentences* (or code lines) that
+//! belong together. Lessons are always built from whole sentences in their original order,
+//! because real sentences are what you type in real life.
 //!
 //! `goal_freq` measures how often every character and every transition (bigram) appears
-//! in the user's goal text. The skill model ranks what to practise by that frequency.
+//! in that text. The skill model ranks what to practise by that frequency.
 
-use crate::model::GoalMix;
-use std::collections::BTreeMap;
+use crate::model::{Domain, GoalMix};
+use std::collections::{BTreeMap, HashSet};
 use std::sync::OnceLock;
+
+/// In prose and finance text, this character stands for "any digit". The generator fills
+/// it in, so numbers vary between lessons and can lean towards the digits you need.
+pub const DIGIT_SLOT: char = '#';
+
+/// One sentence (or code line) of the corpus.
+#[derive(Debug, Clone, Copy)]
+pub struct Sentence {
+    pub text: &'static str,
+    /// Stable fingerprint of the text, used to remember what you typed recently.
+    pub id: u64,
+}
+
+/// Sentences that belong together, in reading order.
+#[derive(Debug, Clone)]
+pub struct Passage {
+    pub sentences: Vec<Sentence>,
+}
+
+/// FNV-1a hash. Written out by hand because it is saved in the profile: the standard
+/// library's hasher may change between Rust versions, which would scramble the history.
+pub fn fingerprint(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3))
+}
+
+/// All passages of one domain, parsed once per process.
+pub fn passages(domain: Domain) -> &'static [Passage] {
+    static CELL: OnceLock<[Vec<Passage>; 3]> = OnceLock::new();
+    // Same order as `Domain::index`.
+    let all = CELL.get_or_init(|| {
+        [
+            parse_prose(include_str!("corpus/prose.txt")),
+            parse_code(include_str!("corpus/code.txt")),
+            parse_prose(include_str!("corpus/finance.txt")),
+        ]
+    });
+    &all[domain.index()]
+}
+
+fn passage(lines: Vec<&'static str>) -> Passage {
+    Passage { sentences: lines.into_iter().map(|text| Sentence { text, id: fingerprint(text) }).collect() }
+}
+
+/// Prose format: one passage per line, `//` comments and blank lines skipped.
+fn parse_prose(src: &'static str) -> Vec<Passage> {
+    src.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with("//"))
+        .map(|l| passage(split_sentences(l)))
+        .collect()
+}
+
+/// Code format: blank lines separate snippets, `//!` lines are comments about the file.
+fn parse_code(src: &'static str) -> Vec<Passage> {
+    let mut out = Vec::new();
+    let mut cur: Vec<&'static str> = Vec::new();
+    for line in src.lines().map(str::trim) {
+        if line.starts_with("//!") {
+            continue;
+        }
+        if line.is_empty() {
+            if !cur.is_empty() {
+                out.push(passage(std::mem::take(&mut cur)));
+            }
+        } else {
+            cur.push(line);
+        }
+    }
+    if !cur.is_empty() {
+        out.push(passage(cur));
+    }
+    out
+}
+
+/// Splits after `.`, `?` or `!` (plus closing quotes or brackets) when a new sentence
+/// clearly starts. `"Really?" she asked.` stays whole because `she` is lowercase.
+pub fn split_sentences(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    for (i, _) in text.match_indices(' ') {
+        let ends = text[start..i].trim_end_matches(['"', '\'', ')']).ends_with(['.', '?', '!']);
+        let next = text[i + 1..].chars().next();
+        let begins = next.is_some_and(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '"' || c == '(');
+        if ends && begins {
+            out.push(&text[start..i]);
+            start = i + 1;
+        }
+    }
+    if start < text.len() {
+        out.push(&text[start..]);
+    }
+    out
+}
 
 /// Common English words, most frequent first (all lowercase, letters and apostrophes).
 pub const WORDS: &[&str] = &[
@@ -67,151 +161,6 @@ pub const WORDS: &[&str] = &[
     "late", "tale", "steal", "least", "list", "lion", "loan", "lean", "real", "earn",
 ];
 
-/// Extra domain vocabulary (tech and finance), used for words and goal frequencies.
-pub const DOMAIN_WORDS: &[&str] = &[
-    "function", "variable", "string", "array", "object", "module", "import", "export",
-    "return", "struct", "enum", "trait", "impl", "async", "await", "const", "static",
-    "server", "client", "request", "response", "error", "result", "option", "vector",
-    "buffer", "parser", "token", "commit", "branch", "merge", "deploy", "config", "cache",
-    "query", "schema", "index", "thread", "process", "memory", "pointer", "compile",
-    "equity", "revenue", "margin", "earnings", "dividend", "valuation", "multiple", "growth",
-    "capital", "inflation", "yield", "bond", "coupon", "liquidity", "leverage", "debt",
-    "asset", "balance", "sheet", "cash", "flow", "forecast", "guidance", "quarter", "fiscal",
-    "basis", "spread", "hedge", "option", "futures", "volatility", "portfolio", "allocation",
-    "benchmark", "index", "sector", "listing", "offer", "shares", "stake", "merger",
-    "acquisition", "premium", "discount", "rupee", "dollar", "budget", "deficit", "policy",
-];
-
-/// Natural English sentences (prose goal).
-pub const PROSE: &[&str] = &[
-    "The best way to learn a skill is to practise the parts you find hard.",
-    "She opened the window and let the cold morning air into the room.",
-    "We walked along the river until the lights of the town came into view.",
-    "Most people overestimate what they can do in a day and underestimate a year.",
-    "He wrote the first draft in one sitting and spent a week fixing it.",
-    "A good question is often worth more than a quick answer.",
-    "The train was late again, so I read a few pages of my book.",
-    "Keep your wrists relaxed and let your fingers return to the home row.",
-    "Small daily habits add up to results that look sudden from the outside.",
-    "They argued about the plan for an hour and then agreed on the first idea.",
-    "If the meeting has no clear goal, it should probably be an email.",
-    "My grandmother taught me to play the violin when I was seven.",
-    "The library stays open late during the exam season.",
-    "Reading widely is the quickest way to become a clearer writer.",
-    "I left my phone at home and had a surprisingly calm afternoon.",
-    "Every expert was once a beginner who refused to give up.",
-    "The quiet street came alive when the market opened at dawn.",
-    "Write down the decision and the reason, so you can check it later.",
-    "We should test the idea with ten real users before building more.",
-    "The final chapter answers the question the first page asked.",
-    "Speed comes from accuracy, and accuracy comes from calm attention.",
-    "Our team shipped the update on Friday and fixed two bugs on Monday.",
-    "The chess club meets every Thursday in the old science building.",
-    "Please send me the notes from yesterday's call when you get a chance.",
-    "It was a long journey, but the view from the top was worth every step.",
-    "A clear plan makes hard work feel lighter.",
-    "The quiz had twelve rounds, and our team won by a single point.",
-    "Practice slowly at first; speed follows once the movement is automatic.",
-    "The coffee shop on the corner serves the best filter coffee in town.",
-    "Nobody remembers the excuses, only the work you actually finished.",
-    "Check the facts twice before you share a strong opinion.",
-    "The rain stopped just as the football match was about to begin.",
-    "Learning in public forces you to explain what you think you know.",
-    "Most mistakes are cheap if you catch them early.",
-    "She kept a notebook of new words and reviewed it every Sunday.",
-    "Good design is invisible until something goes wrong.",
-    "I prefer short meetings with a written agenda and a clear owner.",
-    "The festival lasted three days and drew crowds from every nearby city.",
-    "Ask for feedback early, while changes are still cheap.",
-    "He jumped at the chance to lead the new project.",
-    "The old bridge was closed for repairs during the monsoon.",
-    "Your future self will thank you for the notes you take today.",
-];
-
-/// Real-looking code lines (code goal). Single spaces only, no tabs or indentation.
-pub const CODE: &[&str] = &[
-    "let total = items.iter().map(|x| x.price).sum::<f64>();",
-    "fn main() { println!(\"hello, world\"); }",
-    "if user.is_active && !user.is_banned { grant_access(&user); }",
-    "for (i, line) in lines.enumerate() { println!(\"{}: {}\", i, line); }",
-    "const API_URL = \"https://api.example.com/v1\";",
-    "export function sum(a, b) { return a + b; }",
-    "def mean(xs): return sum(xs) / len(xs)",
-    "import pandas as pd",
-    "df = pd.read_csv(\"prices.csv\", parse_dates=[\"date\"])",
-    "df[\"returns\"] = df[\"close\"].pct_change()",
-    "print(f\"Sharpe ratio: {sharpe:.2f}\")",
-    "const [count, setCount] = useState(0);",
-    "useEffect(() => { document.title = `${count} clicks`; }, [count]);",
-    "match result { Ok(v) => v, Err(e) => return Err(e.into()), }",
-    "let mut map: HashMap<String, u32> = HashMap::new();",
-    "*map.entry(word.to_string()).or_insert(0) += 1;",
-    "git commit -m \"fix: handle empty input\"",
-    "git push origin main",
-    "cargo test --release",
-    "npm install --save-dev typescript",
-    "SELECT name, SUM(amount) FROM orders GROUP BY name;",
-    "WHERE created_at >= '2026-01-01' AND status = 'paid'",
-    "x = [i ** 2 for i in range(10) if i % 2 == 0]",
-    "with open(path, \"r\") as f: data = json.load(f)",
-    "while (left < right) { mid = (left + right) >> 1; }",
-    "return a.length > 0 ? a[0] : null;",
-    "pub struct Point { pub x: f64, pub y: f64 }",
-    "impl Default for Config { fn default() -> Self { Self::new() } }",
-    "assert_eq!(parse(\"42\"), Ok(42));",
-    "type Result<T> = std::result::Result<T, Error>;",
-    "const user = await fetch(`/api/users/${id}`).then(r => r.json());",
-    "if err != nil { return fmt.Errorf(\"load: %w\", err) }",
-    "model.fit(X_train, y_train)",
-    "scores = cross_val_score(clf, X, y, cv=5)",
-    "let words: Vec<&str> = text.split_whitespace().collect();",
-    "#[derive(Debug, Clone, PartialEq)]",
-    "self.cache.insert(key, value);",
-    "throw new Error(\"invalid state: \" + state);",
-    "docker run -p 8080:80 nginx",
-    "ls -la ~/projects | grep rust",
-];
-
-/// Finance sentences with real-world numbers and symbols (finance goal).
-pub const FINANCE: &[&str] = &[
-    "Revenue grew 18% year on year to $4.2 billion in the third quarter.",
-    "The company guided for EBITDA margins of 22-24% in FY27.",
-    "Net debt fell to 1.3x EBITDA after the rights issue.",
-    "The IPO was priced at Rs 540 per share, a 12% discount to peers.",
-    "Bond yields rose 15 basis points after the inflation print.",
-    "The stock trades at 28x forward earnings versus a 5-year average of 22x.",
-    "Free cash flow of $860 million covered the dividend 2.4 times.",
-    "The central bank held the repo rate at 6.50% for the fourth meeting.",
-    "Operating leverage lifted EPS by 31% despite flat volumes.",
-    "Promoters pledged 9.8% of their stake as collateral.",
-    "The deal values the target at an enterprise value of $12.5 billion.",
-    "Gross margin expanded 140 bps to 41.2% on lower input costs.",
-    "The fund returned 14.6% against a benchmark return of 11.9%.",
-    "Working capital days improved from 74 to 61 over two years.",
-    "Management expects capex of Rs 3,200 crore over the next 3 years.",
-    "The 10-year Treasury yield closed at 4.27% on Friday.",
-    "Return on equity (ROE) averaged 17% across the cycle.",
-    "The acquisition adds about 6% to earnings in year one.",
-    "Retail investors bought 2.1 crore shares in the offer for sale.",
-    "Inflation eased to 4.1% in October from 4.9% a month earlier.",
-    "The board approved a buyback of up to $2 billion at a 10% premium.",
-    "Its P/E ratio of 45 assumes growth of at least 25% a year.",
-    "Interest cover dropped below 2x as rates climbed.",
-    "Segment profit rose to Rs 1,045 crore on strong export demand.",
-    "The rupee weakened to 84.3 against the dollar.",
-    "Credit spreads widened by 40 bps during the sell-off.",
-    "Cost of equity = risk-free rate + beta * equity risk premium.",
-    "WACC of 11.5% and terminal growth of 5% give a value of Rs 1,280.",
-    "Same-store sales grew 7.5%, ahead of the 6% consensus.",
-    "The anchor book was subscribed 3.4 times on day one.",
-    "Dividend yield is 2.8% at the current price of $63.40.",
-    "Q2 order inflows of Rs 18,400 crore were up 26% q/q.",
-    "Short interest rose to 6.2% of the free float.",
-    "Book value per share is $41.75, so the stock trades at 1.6x book.",
-    "Fees fell 0.25% after the regulator capped expense ratios.",
-    "The company raised $750 million via a 5-year note at 6.125%.",
-];
-
 /// Sampling weight for a word at `rank` (0 = most common). Zipf's law: frequency is
 /// roughly proportional to 1 / rank. The +2 keeps "the" from swamping everything.
 pub fn zipf_weight(rank: usize) -> f64 {
@@ -228,17 +177,25 @@ pub struct Freq {
 }
 
 impl Freq {
-    fn add_text(&mut self, text: &str, weight: f64) {
-        let mut prev: Option<char> = None;
-        for c in text.chars() {
-            *self.chars.entry(c).or_insert(0.0) += weight;
-            if let Some(p) = prev {
-                let mut k = String::with_capacity(2);
-                k.push(p);
-                k.push(c);
-                *self.bigrams.entry(k).or_insert(0.0) += weight;
+    /// Counts `text`. With `slots`, a `#` counts as one tenth of each digit.
+    fn add_text(&mut self, text: &str, slots: bool) {
+        let options = |c: char| -> Vec<(char, f64)> {
+            if slots && c == DIGIT_SLOT {
+                ('0'..='9').map(|d| (d, 0.1)).collect()
+            } else {
+                vec![(c, 1.0)]
             }
-            prev = Some(c);
+        };
+        let mut prev: Vec<(char, f64)> = Vec::new();
+        for c in text.chars() {
+            let cur = options(c);
+            for &(ch, w) in &cur {
+                *self.chars.entry(ch).or_insert(0.0) += w;
+                for &(p, pw) in &prev {
+                    *self.bigrams.entry([p, ch].iter().collect()).or_insert(0.0) += w * pw;
+                }
+            }
+            prev = cur;
         }
     }
 
@@ -256,7 +213,7 @@ impl Freq {
 
     fn blend(parts: &[(&Freq, f64)]) -> Freq {
         let mut out = Freq::default();
-        for (f, w) in parts {
+        for (f, w) in parts.iter().filter(|(_, w)| *w > 0.0) {
             for (c, v) in &f.chars {
                 *out.chars.entry(*c).or_insert(0.0) += v * w;
             }
@@ -268,34 +225,21 @@ impl Freq {
     }
 }
 
-/// Per-domain frequencies, computed once per process (the corpus never changes).
-fn domain_freqs() -> &'static [Freq; 3] {
+/// Frequencies of one domain, computed once per process (the corpus never changes).
+pub fn domain_freq(domain: Domain) -> &'static Freq {
     static CELL: OnceLock<[Freq; 3]> = OnceLock::new();
-    CELL.get_or_init(|| {
-        // Prose: sentences plus Zipf-weighted words (each word followed by a space so
-        // word-start and word-end transitions are counted).
-        let mut prose = Freq::default();
-        for s in PROSE {
-            prose.add_text(s, 1.0);
-            prose.add_text(" ", 1.0);
-        }
-        for (rank, w) in WORDS.iter().enumerate() {
-            let text = format!(" {} ", w);
-            prose.add_text(&text, 40.0 * zipf_weight(rank));
-        }
-        let mut code = Freq::default();
-        for l in CODE {
-            code.add_text(&format!("{} ", l), 1.0);
-        }
-        let mut finance = Freq::default();
-        for s in FINANCE {
-            finance.add_text(&format!("{} ", s), 1.0);
-        }
-        for w in DOMAIN_WORDS {
-            finance.add_text(&format!(" {} ", w), 0.3);
-        }
-        [prose.normalised(), code.normalised(), finance.normalised()]
-    })
+    let all = CELL.get_or_init(|| {
+        Domain::ALL.map(|d| {
+            let mut f = Freq::default();
+            for s in passages(d).iter().flat_map(|p| &p.sentences) {
+                // The spaces around it count the first and last letters as a word start
+                // and a word end.
+                f.add_text(&format!(" {} ", s.text), d != Domain::Code);
+            }
+            f.normalised()
+        })
+    });
+    &all[domain.index()]
 }
 
 /// Character and transition frequencies of the user's goal text (the goal mix blend).
@@ -306,28 +250,85 @@ pub fn goal_freq(goal: &GoalMix) -> Freq {
     let g = goal
         .normalized()
         .expect("goal mix is validated at load and on every change");
-    let [p, c, f] = domain_freqs();
-    Freq::blend(&[(p, g.prose), (c, g.code), (f, g.finance)])
+    Freq::blend(&Domain::ALL.map(|d| (domain_freq(d), g.share(d))))
+}
+
+/// Every word that appears in prose or finance text, lowercase. Used to tell whether a
+/// word can be drilled in a real sentence.
+pub fn vocabulary() -> &'static HashSet<String> {
+    static CELL: OnceLock<HashSet<String>> = OnceLock::new();
+    CELL.get_or_init(|| {
+        [Domain::Prose, Domain::Finance]
+            .into_iter()
+            .flat_map(passages)
+            .flat_map(|p| &p.sentences)
+            .flat_map(|s| s.text.split(' '))
+            .map(bare_word)
+            .filter(|w| !w.is_empty())
+            .collect()
+    })
+}
+
+/// A word without the punctuation around it, lowercase: `"Taller,"` becomes `taller`.
+pub fn bare_word(token: &str) -> String {
+    token.trim_matches(|c: char| !c.is_ascii_alphanumeric()).to_ascii_lowercase()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::is_typeable;
+    use crate::layout::{curriculum_keys, is_typeable};
+
+    fn sentences(d: Domain) -> impl Iterator<Item = &'static Sentence> {
+        passages(d).iter().flat_map(|p| &p.sentences)
+    }
 
     #[test]
     fn corpus_is_fully_typeable_and_single_spaced() {
-        for s in PROSE.iter().chain(CODE).chain(FINANCE).chain(WORDS).chain(DOMAIN_WORDS) {
-            assert!(s.chars().all(is_typeable), "untypeable char in {:?}", s);
-            assert!(!s.contains("  ") && s.trim() == *s, "bad spacing in {:?}", s);
+        for s in Domain::ALL.into_iter().flat_map(sentences) {
+            assert!(s.text.chars().all(is_typeable), "untypeable char in {:?}", s.text);
+            assert!(!s.text.contains("  ") && s.text.trim() == s.text, "bad spacing in {:?}", s.text);
+        }
+        assert!(WORDS.iter().all(|w| w.chars().all(is_typeable)));
+    }
+
+    #[test]
+    fn corpus_is_large_and_never_repeats_a_sentence() {
+        let count = |d| sentences(d).count();
+        println!("sentences: prose {} code {} finance {}", count(Domain::Prose), count(Domain::Code), count(Domain::Finance));
+        assert!(count(Domain::Prose) >= 450);
+        assert!(count(Domain::Finance) >= 110);
+        assert!(count(Domain::Code) >= 170);
+        // Code may repeat a line such as "}", prose must not repeat anything.
+        let mut seen = HashSet::new();
+        for s in sentences(Domain::Prose).chain(sentences(Domain::Finance)) {
+            assert!(seen.insert(s.id), "repeated: {:?}", s.text);
         }
     }
 
     #[test]
-    fn every_letter_has_words() {
-        for c in 'a'..='z' {
-            let n = WORDS.iter().filter(|w| w.contains(c)).count();
-            assert!(n >= 5, "letter {} has only {} words", c, n);
+    fn prose_reads_as_sentences() {
+        for s in sentences(Domain::Prose).chain(sentences(Domain::Finance)) {
+            let first = s.text.trim_start_matches(['"', '(']).chars().next().unwrap();
+            assert!(first.is_ascii_uppercase() || first.is_ascii_digit(), "starts oddly: {:?}", s.text);
+            assert!(s.text.trim_end_matches(['"', ')']).ends_with(['.', '?', '!']), "ends oddly: {:?}", s.text);
+            assert!(s.text.len() <= 170, "too long to be a comfortable unit: {:?}", s.text);
+        }
+    }
+
+    #[test]
+    fn sentence_splitting_keeps_dialogue_together() {
+        assert_eq!(
+            split_sentences("\"Are you sure?\" she asked. It cost $4.50 (a lot). \"Yes.\" Fine."),
+            ["\"Are you sure?\" she asked.", "It cost $4.50 (a lot).", "\"Yes.\"", "Fine."]
+        );
+    }
+
+    #[test]
+    fn every_key_appears_in_the_default_goal_text() {
+        let f = goal_freq(&GoalMix::default());
+        for c in curriculum_keys() {
+            assert!(f.chars.contains_key(&c), "no text ever uses {c:?}");
         }
     }
 

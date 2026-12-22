@@ -234,7 +234,8 @@ impl Tui {
 
 fn next_mode(m: DrillMode) -> DrillMode {
     match m {
-        DrillMode::Adaptive => DrillMode::Code,
+        DrillMode::Adaptive => DrillMode::Prose,
+        DrillMode::Prose => DrillMode::Code,
         DrillMode::Code => DrillMode::Finance,
         DrillMode::Finance => DrillMode::Timed30,
         DrillMode::Timed30 => DrillMode::Timed60,

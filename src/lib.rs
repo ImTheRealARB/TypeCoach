@@ -6,6 +6,7 @@
 //! replays them through `session::TypingSession` -> `metrics` + `engine::skill` ->
 //! `storage` persists the profile, the session row and the raw input log.
 
+pub mod analytics;
 pub mod coach;
 pub mod engine;
 pub mod layout;

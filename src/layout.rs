@@ -388,21 +388,23 @@ pub struct Shortcut {
     pub action: &'static str,
     /// Key chord as displayed (e.g. `"Tab, Enter"`).
     pub keys: &'static str,
-    /// Where it works: `"typing"`, `"result"` or `"global"`.
+    /// Where it works: `"typing"`, `"result"`, `"screen"` (insights, settings, your text)
+    /// or `"global"`.
     pub context: &'static str,
     pub description: &'static str,
 }
 
 pub const SHORTCUTS: &[Shortcut] = &[
-    Shortcut { action: "restart", keys: "Tab", context: "typing", description: "Restart the same lesson" },
-    Shortcut { action: "next", keys: "Tab+Enter", context: "typing", description: "Skip to a new lesson" },
-    Shortcut { action: "restart", keys: "Tab", context: "result", description: "Retry the same text" },
+    Shortcut { action: "restart", keys: "Tab", context: "typing", description: "Restart" },
+    Shortcut { action: "next", keys: "Tab+Enter", context: "typing", description: "New lesson" },
+    Shortcut { action: "restart", keys: "Tab", context: "result", description: "Same text again" },
     Shortcut { action: "next", keys: "Space, Enter or Tab+Enter", context: "result", description: "Next lesson" },
-    Shortcut { action: "drill", keys: "D", context: "result", description: "20-second drill on this lesson's worst items" },
-    Shortcut { action: "restart", keys: "R", context: "result", description: "Retry the same text" },
-    Shortcut { action: "palette", keys: "Ctrl+K or Esc", context: "global", description: "Command palette (modes, themes, layouts, profiles)" },
-    Shortcut { action: "insights", keys: "Ctrl+I", context: "global", description: "Open insights" },
-    Shortcut { action: "word-delete", keys: "Ctrl+Backspace", context: "typing", description: "Delete the current word" },
+    Shortcut { action: "drill", keys: "D", context: "result", description: "Drill the worst items" },
+    Shortcut { action: "restart", keys: "R", context: "result", description: "Same text again" },
+    Shortcut { action: "back", keys: "Esc", context: "screen", description: "Back to typing" },
+    Shortcut { action: "palette", keys: "Ctrl+K", context: "global", description: "All commands" },
+    Shortcut { action: "insights", keys: "Ctrl+I", context: "global", description: "Insights" },
+    Shortcut { action: "word-delete", keys: "Ctrl+Backspace", context: "typing", description: "Delete word" },
 ];
 
 #[cfg(test)]

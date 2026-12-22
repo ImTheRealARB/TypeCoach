@@ -1,0 +1,209 @@
+// Prose passages. One passage per line; every sentence in a line belongs together, so
+// a lesson can serve two or three in a row and still read like something a person wrote.
+//
+// Rules (checked by tests in corpus.rs):
+//   - Plain ASCII only: straight quotes, "-" for dashes, "..." for an ellipsis.
+//   - "#" is a random digit, filled in when the lesson is built (the first one in a
+//     number is never 0). Use it only where any number makes sense.
+//   - Sentences are split after . ? ! when the next word starts with a capital, a digit
+//     or a quote, so avoid abbreviations such as "Dr. Rao" or "vs. Them".
+//   - Lines starting with // and blank lines are ignored.
+
+// ---- Messages to friends and family ----
+Hey, are you free this evening? A few of us are getting dinner near the station around eight. No pressure if you're tired, but it would be great to see you.
+I just got home and realised I left my charger at your place. Could you check the table next to the sofa? If it's there, I'll pick it up tomorrow on my way to work.
+Sorry I missed your call, I was on the bus and couldn't hear a thing. Is everything okay? I'm free now if you want to talk.
+That was the best film I've seen in ages! I still can't believe how it ended. We should watch the first one again before the next part comes out.
+Running about 1# minutes late, the traffic is terrible today. Please order without me and I'll have whatever you're having. Actually, make sure there's extra garlic bread.
+Did you hear back from the landlord yet? If he says no again, I think we should start looking at other places. There's a two-bedroom flat near the park that looks really nice.
+Happy birthday! I hope the day is as good as you deserve and that somebody else is doing the cooking. Let me know when you're free next week so I can take you out for lunch.
+I tried your recipe last night and it turned out really well. I used a bit less chilli because the kids were eating too. Next time I'll let the onions cook for longer.
+Can you send me the photos from Saturday? I only took two and both of them are blurry. The one by the lake with everyone laughing would be perfect for the frame.
+Mum wants to know if you're coming home for the holidays. She's already planning the menu, so I'd answer quickly. Just tell her what train you're on and she'll be happy.
+I'm at the shop right now, do we need anything? We have rice and lentils, but I think we're out of milk. I'll get eggs too, just in case.
+Thanks for listening yesterday, I really needed that. I slept on it and I feel much calmer about the whole thing. I'm going to talk to her this afternoon and just be honest.
+Quick question: do you still have that big blue suitcase? We're flying on Friday and ours has a broken wheel. I promise to bring it back in one piece this time.
+Good luck today! You've prepared for this for weeks and you know the material better than anyone. Just breathe, speak slowly, and call me when it's over.
+Okay, change of plans. The museum is closed on Mondays, so let's do the old town first and the gallery after lunch. Does ten o'clock still work for you?
+It's pouring here, so the match is probably off. I'll message the group once I hear from the club. Keep your kit in the car, though, because they said the same thing last week and we played anyway.
+I found the book you were talking about in a second-hand shop. It was only $# and it's in really good condition. Do you want it, or should I read it first and tell you how it ends?
+We finally booked the tickets! Four days in the mountains, no laptops, and absolutely no work calls. You're in charge of the playlist and I'm in charge of the snacks.
+
+// ---- Work messages and email ----
+Hi team, just a quick update before the weekend. The new sign-up page is live and the numbers look healthy so far. I'll share a full report on Monday, but please flag anything odd before then.
+Thank you for making the time to speak with me yesterday. I enjoyed hearing how the team works and what you are planning for next year. Please let me know if you need anything else from my side.
+I'm following up on the email I sent last week about the contract. We would like to start on the first of the month, so an answer by Thursday would help a lot. Happy to jump on a call if that's easier.
+Could you take a look at the attached draft when you get a chance? I'm mostly worried about the second section, which feels too long. Don't worry about typos, I'll fix those at the end.
+Unfortunately, I won't be able to join the meeting this afternoon. I've added my notes to the shared document, and Priya can answer any questions about the budget. Could someone record it for me?
+Let's move this to next week. We don't have the data yet, and I'd rather wait three days than make the wrong decision. I'll send a new invite for Tuesday at 10:30.
+Thanks for the quick reply. That answers my first question, but I'm still not sure who approves the final version. Is it you, or does it need to go to the legal team as well?
+Just a reminder that expense claims are due by the end of the day. Please attach a receipt for anything over $##. If something is missing, write a short note explaining what it was for.
+I had a look at the numbers and something doesn't add up. The total on page # is higher than the sum of the items below it. Can you check whether the shipping cost was counted twice?
+We agreed on three things today: the launch date stays the same, the price goes up slightly, and the free plan is limited to five users. I'll write this up properly tonight. Shout if I've got any of it wrong.
+Welcome to the team! Your laptop should arrive tomorrow, and your accounts are ready to use. Spend the first week reading, asking questions, and meeting people; nobody expects you to fix anything yet.
+I'd like to apply for the analyst position on your website. I have spent the past two years turning messy data into clear recommendations, and I would enjoy doing that for your clients. My CV is attached, and I can start at short notice.
+Honestly, I think we're solving the wrong problem. Customers aren't leaving because of the price; they're leaving because setup takes too long. What if we spent two weeks on that first?
+Great work on the presentation this morning. The part about customer interviews was especially strong, and the client mentioned it twice afterwards. Would you be willing to run the next one?
+I'm sorry for the delay in getting back to you. I was travelling last week and missed your message completely. The short answer is yes, and I've attached the signed form.
+Before we hire anyone else, let's be clear about what the job actually is. Right now the description mixes design, support, and sales. One person can't do all three well, and we shouldn't pretend otherwise.
+Please ignore my last message, I was looking at the wrong file. The correct version is in the shared folder, with today's date in the name. Everything on pages #-## is final.
+Could we keep this meeting to twenty minutes? There are only two decisions to make, and everyone has already read the notes. I'd like to give people their afternoon back.
+The client loved the first option but asked for two small changes. They want a darker blue in the header and a shorter form (just name and email). Both should be easy, so I said we'd send it by Wednesday.
+Thanks for sending this over so quickly. I've left a few comments in the margin, most of them minor. The only big question is whether we need the third example at all.
+I don't think this needs a meeting. Here's what I suggest: Jack fixes the export bug, I write the announcement, and we ship on Thursday. If anyone disagrees, reply here before noon.
+We've had 3 complaints about the same issue since Monday. It looks like the confirmation email isn't being sent when people pay with a gift card. Can someone from the payments team take this today?
+
+// ---- Notes, plans and lists of thoughts ----
+Things to do before the trip: renew my passport, book a hotel, and tell the bank I'll be abroad. I should also find someone to water the plants. The big fern needs it every two days.
+I want to read more this year, but I don't want to turn it into a chore. Twenty pages before bed feels realistic. If a book hasn't grabbed me by page ##, I'm allowed to stop.
+The plan for this week is simple. Finish the report by Wednesday, exercise three times, and stop checking email after dinner. If I only manage two of those, that's still a good week.
+Note to self: the best ideas showed up on walks, not at the desk. Leave the phone at home next time. Take a small notebook instead, because half of them were gone by the time I got back.
+What went well today? I started early, finished the hard part first, and didn't look at the news until lunch. What didn't? I said yes to a call I should have declined.
+I keep putting off the dentist, the tax form, and that awkward email. Each of them would take less than ten minutes. Tomorrow morning I'm doing all three before I open anything else.
+Grocery list for the weekend: onions, tomatoes, two lemons, yoghurt, and a bag of good coffee. Check whether we still have olive oil. If the mangoes look ripe, get six.
+If I had to start again, I'd write less code and talk to more people. We spent four months building something that two honest conversations would have changed. That's an expensive way to learn.
+Three questions to answer before I say yes. Will I still care about this in a year? Who gets hurt if I do it badly? What am I giving up to make room for it?
+The meeting notes are a mess, so here is the short version. We're keeping the current supplier, but only for six months. Sara will collect quotes from two others in the meantime.
+Money goals for this quarter: save #0% of my income, cancel the subscriptions I never use, and stop ordering lunch every day. Cooking on Sunday solves most of that. The rest is just paying attention.
+
+// ---- Explaining and thinking ----
+A habit sticks when it is easy to start. If your running shoes are by the door, you'll probably go; if they're in a box under the bed, you won't. Design the first two minutes and the rest usually follows.
+Most arguments are not about facts. Two people look at the same evidence and care about different things, so they reach different answers. It helps to ask what the other person is afraid of losing.
+When you read something surprising, wait a day before you share it. Half the time the story changes, and the correction never travels as far as the mistake. Being slightly late is better than being confidently wrong.
+Good writing is mostly rewriting. The first draft tells you what you think, and the second one tells the reader. Cut anything you would skip if someone else had written it.
+People often say they don't have time, when they mean it isn't a priority. That's not a crime, but it is worth being honest about. Try replacing one phrase with the other and see how it feels.
+The hardest part of learning a language is not the grammar. It's being willing to sound silly in front of strangers, over and over again. Children learn quickly partly because nobody has told them to be embarrassed.
+There is a difference between being busy and being useful. Busy people answer every message within a minute. Useful people sometimes disappear for three hours and come back with the thing that was actually needed.
+Compound growth is easy to describe and hard to feel. Improving by one percent a day doesn't look like anything for weeks. Then, quite suddenly, everybody asks how you got so good so quickly.
+A map is useful because it leaves things out. If it showed every tree and every puddle, you couldn't fold it, let alone read it. The same is true of a good summary.
+Why do we remember some teachers for the rest of our lives? It's rarely the syllabus. It's usually that one afternoon when they took our question seriously.
+Asking for help early feels like weakness, but it saves everyone time. By the time a problem is obvious, it is also expensive. A short, slightly embarrassing question on Monday beats a long apology on Friday.
+Advice is usually autobiography. When someone tells you to take the leap, they're describing the time it worked for them. Listen to the reasons, not just the conclusion.
+Don't confuse a clear explanation with a true one. A neat story about why something happened is easy to believe and easy to repeat. Ask what evidence would have changed the storyteller's mind.
+The quality of a decision and the quality of its outcome are two separate things. You can choose well and be unlucky, or choose badly and get away with it. Judge the process first, then the result.
+If you can't explain an idea to a curious twelve-year-old, you probably don't understand it yet. That isn't an insult; it's a map. The place where you start using jargon is the place to go back and study.
+Memory works better when you test yourself than when you read the same page again. It feels worse, because you notice every gap. That discomfort is exactly what makes it work.
+Every tool changes the person who uses it. Once you can search for anything, you stop trying to remember it. That's a fair trade most of the time, as long as you still know which questions to ask.
+We tend to overestimate what will change in two years and underestimate what will change in ten. Nobody plans for the slow things. Then one morning they have already happened.
+Choosing what not to do is the real work of planning. A list with twelve priorities has none. Pick two, protect them, and let the other ten be late.
+It is easier to be critical than to be correct. Pointing at a flaw takes a minute, while building something better can take a year. The most helpful critics do both.
+
+// ---- Tech, questions and prompts ----
+Can you explain this error to me like I'm new to programming? I ran the script twice and it failed on line ## both times. I'd rather understand the cause than just paste in a fix.
+Please rewrite this paragraph so it sounds less formal. Keep the facts exactly as they are, and don't make it any longer. If a sentence is already fine, leave it alone.
+I'm building a small app that tracks my expenses. It should let me add an item, pick a category, and see a monthly total. Start with the simplest version that works, then we can improve it.
+Compare these two options for me and tell me which one you'd pick. I care more about reliability than speed, and the budget is about $#00 a month. What would make you change your answer?
+The page loads fine on my laptop but looks broken on my phone. The menu covers the title, and the button at the bottom can't be tapped. Is it a problem with the layout or with the zoom level?
+Summarise this article in five bullet points. Focus on what changed and why it matters, not on the background. At the end, list anything the author claims without giving a source.
+Have you tried turning it off and on again? I know it sounds like a joke, but it clears the cache and restarts the service. If that doesn't work, send me a screenshot of the settings page.
+My laptop has been painfully slow since the last update. The fan runs constantly, even when nothing is open. Is there a way to see which program is using all the memory?
+I accidentally deleted a folder with all my project files in it. The recycle bin is empty, but I might have a backup from last week. What should I try first, and what should I avoid doing?
+What's the difference between saving a file and committing it? I understand that both keep my changes. I just don't see why I would need the second one if I already do the first.
+The search box should ignore capital letters and extra spaces. Right now, typing "New York" and "new york " gives two different results. Could you fix that and add a test so it doesn't come back?
+We need a password reset page, a welcome email, and a way to export data. The export matters most, because two customers have already asked for it. The other two can wait until next month.
+Don't change anything yet. First, read the code and tell me where the problem is likely to be. Then suggest one fix, explain the trade-offs, and wait for me to agree.
+
+// ---- Stories and descriptions ----
+The train pulled out of the station just as she reached the platform. She stood there for a moment, out of breath, and then started to laugh. The next one wasn't until morning, so she went to find something to eat.
+My grandfather kept every letter he ever received in a wooden box. He never talked about them, and we never asked. After the funeral we opened it together and read until it was dark.
+The house at the end of the road had been empty for years. Then one evening there was a light in the upstairs window. By the end of the week, the whole village had a theory.
+He had three jobs that summer and was good at none of them. The baker let him go after the fire, the farmer after the goat. The library, for some reason, kept him for forty years.
+It rained for nine days without stopping. The river came up to the second step, then the third, and people began to move their books upstairs. On the tenth morning the sun came out as if nothing had happened.
+The old man at the market sold only one thing, and it was honey. If you asked about the price, he told you about the bees. If you asked about the bees, you'd be there all day.
+Nobody noticed the dog until the train was already moving. He was sitting politely by the window, next to a woman who insisted he wasn't hers. Two stops later he got up, waited for the doors, and left.
+She found the key inside a library book, taped to page ###. There was no note, just a number written in pencil. It took her most of the winter to work out what it opened.
+We got lost twice on the way to the cabin and argued about whose fault it was. Then the road turned, the trees opened, and there was the lake, completely still. Nobody said anything for quite a while.
+The exam hall was so quiet that you could hear the clock. I read the first question four times before it made any sense. Then I picked up my pen, and somehow the next three hours disappeared.
+Every morning the same cat waited at the bus stop. It never got on, and it never seemed to want anything. When it wasn't there one day, seven strangers finally spoke to each other.
+The power went out just after seven. We lit every candle in the house, moved the mattress into the living room, and told ghost stories. The kids still say it was the best night of the year.
+Her first day at the bakery started at four in the morning. By six she had burned one tray, dropped another, and been hugged by the owner. "You'll be fine," he said, "the ovens hate everyone at first."
+The mechanic listened to the engine for about ten seconds and turned it off. "It isn't the engine," he said. He reached under the seat, pulled out a squeaky plastic duck, and handed it back to me.
+
+// ---- Travel, food, places, the world ----
+If you visit in winter, bring proper shoes. The streets are beautiful in the snow, but they are also extremely slippery. Most cafes stay open late, so you'll always find somewhere warm.
+The best breakfast in the city is on a side street with no sign. Go before nine, order whatever the person ahead of you is having, and bring cash. It costs next to nothing and you won't need lunch.
+Heat the oil first, then add the mustard seeds and wait for them to pop. Lower the flame before the garlic goes in, or it will burn. The whole thing takes about fifteen minutes.
+To make a good cup of tea, use fresh water and don't rush it. Four minutes is plenty for most black teas. Add the milk last, whatever my uncle tells you.
+The ferry leaves at 7:45 and again at noon. Sit on the left side if you want to see the cliffs. On a clear day you might spot dolphins, though nobody will promise you anything.
+Coffee was once so valuable that smuggling the seeds was a serious crime. A few stolen plants ended up on the other side of the world. Today it is grown in more than fifty countries.
+The desert is not as empty as it looks. After dark the temperature drops, and everything that was hiding comes out to eat. If you sit still for an hour, you'll hear more than you see.
+Octopuses have three hearts and blue blood. They can taste with their arms and squeeze through a gap the size of a coin. In captivity, they have been known to unscrew jars from the inside.
+Honey doesn't really go bad. Sealed jars have been found in ancient tombs, still perfectly safe to eat. It's too dry and too acidic for almost anything to grow in it.
+Light from the sun takes about eight minutes to reach us. When you look at a sunset, you're seeing something that has already happened. For the stars, the delay can be thousands of years.
+The night market opens when the offices close. By half past seven, the whole street smells of charcoal and fried dough. Bring a friend, share everything, and don't wear white.
+A long-distance train is a strange little town. People share food with strangers, argue about cricket, and fall asleep on each other's shoulders. At the final station, everyone vanishes without saying goodbye.
+The first maps of the coast were drawn from the deck of a moving ship. Whole islands were left out because of bad weather. A few that never existed stayed on the charts for a century.
+
+// ---- Practical instructions and opinions ----
+Read the whole question before you start writing. Underline what it actually asks for, because it's often smaller than you think. Leave ten minutes at the end to check your units.
+To fix a wobbly table, check the floor before you touch the legs. Fold a piece of card and slide it under each corner in turn. If the wobble moves, the floor is the problem.
+When you interview someone, ask about a time things went wrong. A rehearsed answer sounds smooth and tells you very little. A real one usually starts with a pause.
+Keep your first budget boring. Write down what comes in, what must go out, and what is left. You can add categories later, but most people quit because they began with twenty.
+You don't need expensive gear to take a good photo. Move closer, wait for the light, and check the edges of the frame. Then take one more, just in case somebody blinked.
+If you want honest feedback, make it easy to give. "Any thoughts?" gets you a polite nod. "Which part would you cut?" gets you something you can use.
+The cheapest option is not always the best value. A $## pair of shoes that lasts six months costs more than a $#0 pair that lasts five years. Then again, neither is a bargain if you never wear them.
+Learn to say no without a long explanation. "I can't take this on right now" is a complete sentence. People respect a clear no far more than a slow, guilty maybe.
+Back up your files today, not after something goes wrong. Keep one copy on your computer, one on a drive, and one somewhere else entirely. Then try to restore a file, because an untested backup is only a hope.
+Exercise doesn't have to be dramatic to count. A brisk walk, a few flights of stairs, and a decent night's sleep will take you surprisingly far. The best routine is the one you'll still be doing in March.
+Start the presentation with the answer. Your audience will spend the first minute deciding whether to listen, so give them a reason. The background can come later, if anyone asks for it.
+Write the email, then wait before you send it. Anger makes us fast and very sure of ourselves. After a cup of tea, you'll usually delete the second paragraph.
+A good question to ask in any new job is, "What do people usually get wrong here?" You'll learn more from the answer than from a week of training. Write it down, because you will forget it.
+
+// ---- Reviews, preferences, everyday complaints ----
+I've used this backpack every day for about # months and it still looks new. The zips are strong, and there's a hidden pocket for a passport. My only complaint is that the water bottle never quite fits.
+The hotel was clean, quiet, and five minutes from the beach. Breakfast was average, but the staff were wonderful. I'd stay there again, as long as I could get a room on a higher floor.
+Is it just me, or have phone calls become more stressful? I used to talk for hours without thinking about it. Now a ringing phone feels like an emergency or an ad.
+I wanted to like this book more than I did. The opening chapters are excellent, sharp and funny and a little sad. After the halfway point, though, it repeats itself until you lose patience.
+The new coffee machine at work has eleven buttons and none of them make coffee. Someone has taped a handwritten guide to the side. Step 1 says, "Ask Joyce."
+My neighbour is learning the trumpet, and I have mixed feelings about it. He practises the same four bars every evening at six. Last night he finally got them right, and I actually clapped.
+The delivery was two days late and the box was crushed. To be fair, the company replaced everything within 4# hours and didn't argue. I would rather deal with a good apology than a perfect record.
+
+// ---- Study, science, history, ideas ----
+The printing press did not change the world overnight. For decades, most of what it produced looked exactly like the handwritten books people already knew. It takes time for a new tool to find its own shape.
+Vaccines work by showing the body a harmless version of a threat. The immune system learns to recognise it, a bit like studying a photograph. When the real thing arrives, the response is quick.
+An experiment that fails can still be useful. It rules something out, and it often shows you which question you should have asked. The trouble is that nobody likes to publish them.
+Correlation is not the same as cause. Ice cream sales and sunburn rise together, but one doesn't create the other. Before you believe a chart, ask what else was happening in July.
+Maths is less about numbers than people think. It's about noticing that two different problems are secretly the same one. Once you see that, you only have to solve it once.
+Cities grow where people need to stop: a river crossing, a harbour, a place to change horses. Long after the reason has gone, the city stays. Habit turns out to be stronger than geography.
+The brain uses roughly a fifth of the body's energy, even at rest. It never really switches off; it just changes what it is working on. That might be why the answer arrives in the shower.
+In a zero-sum game, one player's gain is exactly another's loss. Chess works like that, but most of life doesn't. A trade that leaves both sides happier is not a trick.
+Sleep is when the day gets filed away. Skip it, and you'll remember less of what you studied, however late you stayed up. An extra hour in bed often beats an extra hour of revision.
+Old laws are full of strange, specific rules. Each one is probably there because of a single, very annoying person. Somewhere there was once a man who really did bring a horse into the theatre.
+Zoologists once thought giraffes were silent. It turns out they hum at night, so quietly that nobody had bothered to check. Expect the obvious to be wrong at least once a decade.
+The question isn't whether machines can think; it's what we'll do with the time they give back. We said the same thing about the washing machine. Somehow, everyone is still busy.
+
+// ---- Projects, start-ups, building things ----
+We launched on a Tuesday and three people signed up. Two of them were my cousins. Six months later it's just over #,000, and I still remember the name of the third one.
+Talk to customers before you write a single line of code. Ask what they did last time, not what they would do next time. People are generous with opinions and stingy with their credit cards.
+A small team can move quickly because everyone knows what everyone else is doing. At about ten people, that quietly stops being true. Write things down before you get there, not after.
+Our first version was embarrassing, and that was the point. It did one job, badly, for people who had no better choice. Everything good about the product came from their complaints.
+Pricing is a message as well as a number. Too low, and people assume something is wrong; too high, and they expect a phone call. We tested $##, then $##, and learned that almost nobody noticed.
+Growth hides problems. When sales are doubling, nobody asks why a third of the users never come back. Look at who leaves, and do it while things are still going well.
+I'd rather ship something small every week than something huge every year. Small changes are easy to explain and easy to undo. Big ones have a way of becoming everybody's emergency.
+If two people own a task, nobody owns it. Put one name next to it, with a date. They can ask for all the help they like, but we need to know who to ask.
+The first ten customers are different from the next thousand. They forgive bugs, answer emails at midnight, and tell their friends. Don't build only for them, but never forget their names.
+
+// ---- Mixed punctuation, quotes and dialogue ----
+"Are you sure this is the right address?" she asked. "Quite sure," he said, looking at the empty field. "It was definitely here in June."
+There are two kinds of people: those who finish the puzzle, and those who hide the last piece. My sister is the second kind. We found it in her coat pocket, wrapped in a tissue.
+"What do you want to be when you grow up?" the teacher asked. "Taller," said Max. It was, everyone agreed, a very reasonable plan.
+The sign said "No entry", so naturally we all went to have a look. Behind the gate was a perfectly ordinary garden (and one extremely angry goose). We left faster than we came.
+Pack light: one jacket, two shirts, and a book you don't mind losing. Everything else can be bought, borrowed, or done without. You'll thank yourself at the first staircase.
+"It's not about the money," he said, which is how we knew it was about the money. The negotiation took another two hours. In the end, both sides claimed to have won.
+I have one rule for group trips: whoever complains about the restaurant chooses the next one. It's fair, it's simple, and it has saved at least three friendships. Nobody complains twice.
+You can have it quick, cheap, or good; pick two. That's an old joke, but every project I've worked on has proved it. The trick is deciding which one to give up before you begin.
+Yes, the shop is open on Sunday (10:00 to 4:00), but only until the end of the month. After that, we're closed for repairs. Would you like me to put one aside for you?
+My first answer was wrong, my second was worse, and my third was accidentally brilliant. That's roughly how it always goes. The skill is staying in the room long enough.
+
+// ---- Short, everyday, high-frequency English ----
+I don't know what to do about it yet. It might be nothing, but I'd like to be sure. Let me think about it and get back to you.
+There was a time when I would have said yes to that. These days I think about it first. Most of the time, the answer is still yes.
+You were right and I was wrong. I should have listened to you the first time. What would you like me to do now?
+It's not that hard once you get used to it. The first few days are the worst. After that, you won't even think about it.
+We could go now, or we could wait and see what happens. I think we should go. If it turns out to be a mistake, at least we'll know.
+Is there anything else you need from me? I'm going to be out for the rest of the day. I can still be reached on my phone if something comes up.
+I thought about what you said, and I think you're on to something. It would mean more work at the start. But it would also mean we never have to do it again.
+They have been there for a long time and they know everyone. If you want to get something done, that's who you ask. Just don't go in before they've had their coffee.
+What if it all goes well? We've talked for an hour about everything that could go wrong. I'd like to spend ten minutes on the other thing.
+She said she would be here by now, and she is never late. Maybe she's on the other side of the building. Could you go and have a look while I stay here?
+I want to get better at this, not just get through it. So I'm going to slow down and do it properly. It will take longer today and less time every day after that.

@@ -1,7 +1,7 @@
 <h1 align="center">TypeCoach</h1>
 
 <p align="center">
-  An adaptive typing trainer that measures which keys and key-to-key motions cost you speed, then drills exactly those.
+  An adaptive typing trainer that measures which keys and key-to-key motions cost you speed, then picks real sentences and code rich in exactly those.
 </p>
 
 <p align="center">
@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/typecoach.png" alt="TypeCoach lesson screen: adaptive text with the slowest keys highlighted on a colour-coded keyboard" width="820">
+  <img src="docs/screenshots/typecoach.png" alt="TypeCoach lesson screen: a real passage of text, the slow keys it was chosen for, and a keyboard showing the next key" width="820">
 </p>
 
 Some motions are slow for everyone (a pinky reach, a shifted symbol). Others are slow only for you. TypeCoach subtracts the physical difficulty of each motion, estimates what is slow for *you*, and ranks every key and transition by how many words per minute fixing it would gain. Lessons are real sentences and code lines with those weak items woven in. Everything runs locally.
@@ -40,14 +40,14 @@ typecoach stats                   # projected WPM and biggest bottlenecks
 typecoach                         # minimal terminal UI
 ```
 
-In the GUI, `Tab` restarts the lesson, `Tab+Enter` starts a new one and `Esc` opens the command palette (modes, key groups, theme, keyboard preset, goal mix). The rankings sharpen after a few lessons.
+In the GUI, `Tab` restarts the lesson, `Tab+Enter` starts a new one and `Ctrl+K` lists every command. Settings hold the text mix (everyday writing, code, finance), lesson length, theme and keyboard shape. The rankings sharpen after a few lessons.
 
 <details>
 <summary><b>All options and shortcuts</b></summary>
 
 | Option | Default | What it does |
 |---|---|---|
-| `--mode` | `adaptive` | `adaptive`, `code`, `finance`, `sniper`, `timed15`, `timed30`, `timed60` |
+| `--mode` | `adaptive` | `adaptive`, `prose`, `code`, `finance`, `sniper`, `timed15`, `timed30`, `timed60` |
 | `--scope` | all keys | Limit adaptive lessons to `letters`, `punctuation`, `numbers` or `symbols` |
 | `--file <path>` / `--text <string>` | none | Practise your own text |
 | `--profile <name>` | `ARB` | Profile name (also `TYPECOACH_PROFILE`) |
@@ -64,7 +64,9 @@ Other commands: `typecoach export --out history.csv` and `typecoach reset --yes`
 | `Ctrl+Backspace` | typing | Delete the current word |
 | `D` | result | 20-second drill on the lesson's worst items |
 | `R` | result | Retry the same text |
-| `Esc` / `Ctrl+K` | anywhere | Command palette |
+| `Enter` | end of a code line | Counts as the space |
+| `Esc` | insights, settings, your text | Back to typing |
+| `Ctrl+K` | anywhere | Command palette (also `Esc` while typing) |
 | `Ctrl+I` | anywhere | Insights |
 
 </details>

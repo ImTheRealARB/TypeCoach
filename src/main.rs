@@ -59,6 +59,7 @@ struct Cli {
 #[derive(Copy, Clone, Debug, ValueEnum)]
 enum CliMode {
     Adaptive,
+    Prose,
     Code,
     Finance,
     Sniper,
@@ -71,6 +72,7 @@ impl From<CliMode> for DrillMode {
     fn from(v: CliMode) -> Self {
         match v {
             CliMode::Adaptive => DrillMode::Adaptive,
+            CliMode::Prose => DrillMode::Prose,
             CliMode::Code => DrillMode::Code,
             CliMode::Finance => DrillMode::Finance,
             CliMode::Sniper => DrillMode::Sniper,
@@ -233,7 +235,7 @@ fn print_stats(dir: &std::path::Path) -> Result<(), String> {
     }
     let costs = priority::feature_costs(skill);
     if !costs.is_empty() {
-        println!("\nYour measured cost per motion (vs your par):");
+        println!("\nYour measured cost per motion (vs your average motion):");
         for c in costs {
             println!("  {:<18} {:>+6.1}%  ({:.0} samples)", c.label, c.pct_slower, c.samples);
         }

@@ -4,29 +4,30 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>TypeCoach</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23323437'/%3E%3Crect x='9' y='7' width='3' height='18' rx='1.5' fill='%23e2b714'/%3E%3Crect x='16' y='20' width='8' height='3' rx='1.5' fill='%23f0eee4'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/styles.css">
   <!-- ES modules: each file in /js has one job (see web/js/main.js for the map). -->
   <script type="module" src="/js/main.js"></script>
 </head>
 <body>
   <header id="top">
-    <button class="brand" data-action="home" title="New lesson">type<span>coach</span></button>
+    <button class="brand" data-action="home" aria-label="TypeCoach, new lesson">type<span>coach</span></button>
     <nav id="modes" aria-label="Lesson mode">
-      <button data-mode="Adaptive">adaptive</button>
-      <button data-mode="Code">code</button>
-      <button data-mode="Finance">finance</button>
+      <button data-mode="Adaptive" data-tip="Your text mix, chosen for your weak spots">adaptive</button>
+      <button data-mode="Prose" data-tip="Messages, email, notes, stories">prose</button>
+      <button data-mode="Code" data-tip="Real snippets, every symbol">code</button>
+      <button data-mode="Finance" data-tip="Results, valuation, market notes">finance</button>
       <span class="sep"></span>
-      <button data-mode="Timed15">15s</button>
-      <button data-mode="Timed30">30s</button>
-      <button data-mode="Timed60">60s</button>
+      <button data-mode="Timed15" aria-label="15 second test">15s</button>
+      <button data-mode="Timed30" aria-label="30 second test">30s</button>
+      <button data-mode="Timed60" aria-label="60 second test">60s</button>
       <span class="sep"></span>
-      <button data-action="custom">custom</button>
+      <button data-action="custom" data-view="custom">your text</button>
     </nav>
     <div id="status">
-      <span id="projected" title="Projected WPM on your goal mix, from the skill model"></span>
-      <span id="streak" title="Daily streak"></span>
-      <button data-action="insights" title="Insights (Ctrl+I)">insights</button>
-      <button data-action="palette" title="Settings and commands (Ctrl+K)">⌘</button>
+      <span id="speed"></span>
+      <button data-action="insights" data-view="insights">insights</button>
+      <button data-action="settings" data-view="settings">settings</button>
     </div>
   </header>
 
@@ -34,63 +35,50 @@
 
   <main>
     <!-- Typing -->
-    <section id="view-typing" class="view">
-      <p id="intent"></p>
-      <div id="live" hidden><span id="live-timer"></span><span id="live-wpm"></span><span id="live-acc"></span></div>
-      <div id="text-wrap" tabindex="0" aria-label="Typing area">
+    <section id="view-typing" class="view" aria-label="Typing">
+      <div id="lesson-bar">
+        <div id="intent"></div>
+        <div id="live"><span id="live-acc"></span><span id="live-wpm"></span><span id="live-timer"></span></div>
+      </div>
+      <div id="text-wrap">
         <div id="text"></div>
         <div id="caret"></div>
+        <button id="resume" type="button">Click to keep typing</button>
       </div>
-      <p id="hint"></p>
-      <div id="keyboard" class="kb"></div>
+      <div id="progress"><div></div></div>
+      <p id="hint" role="status"></p>
+      <div id="keyboard" class="kb" aria-hidden="true"></div>
     </section>
 
     <!-- Result -->
-    <section id="view-result" class="view" hidden>
-      <div class="result-head">
-        <div class="big"><span id="r-wpm"></span><small>wpm</small></div>
-        <div class="big"><span id="r-acc"></span><small>acc</small></div>
-        <div class="minor" id="r-minor"></div>
-      </div>
-      <div id="r-pb" hidden></div>
-      <div id="r-chart" class="chart"></div>
-      <div id="r-heat" class="heat"></div>
-      <div class="cols">
-        <div id="r-autopsy"></div>
-        <div id="r-roi"></div>
-      </div>
-      <div class="actions">
-        <button data-action="next" class="primary">next <kbd>space</kbd></button>
-        <button data-action="drill" id="drill-btn">drill <kbd>d</kbd></button>
-        <button data-action="retry">retry <kbd>r</kbd></button>
-      </div>
-    </section>
+    <section id="view-result" class="view" hidden aria-label="Result"></section>
 
     <!-- Insights -->
-    <section id="view-insights" class="view" hidden>
-      <div id="insights"></div>
-    </section>
+    <section id="view-insights" class="view" hidden aria-label="Insights"></section>
+
+    <!-- Settings -->
+    <section id="view-settings" class="view" hidden aria-label="Settings"></section>
 
     <!-- Custom text -->
-    <section id="view-custom" class="view" hidden>
-      <h2>Custom text</h2>
-      <textarea id="custom-text" rows="8" placeholder="Paste anything: an article, code, notes. Long texts are saved as a pack and served in passages."></textarea>
+    <section id="view-custom" class="view" hidden aria-label="Your own text">
+      <textarea id="custom-text" rows="9" aria-label="Text to practise" placeholder="Paste an article, an email, your own notes, some code. Long texts are saved and served a passage at a time."></textarea>
       <div class="actions">
-        <button data-action="custom-start" class="primary">start</button>
-        <button data-action="home">cancel</button>
+        <button data-action="custom-start" class="primary">Start <kbd>Ctrl Enter</kbd></button>
+        <button data-action="back">Cancel <kbd>Esc</kbd></button>
       </div>
       <div id="packs"></div>
     </section>
   </main>
 
-  <!-- Command palette (settings live here) -->
+  <!-- Command palette: every action and setting, by typing its name. -->
   <div id="palette" hidden>
     <div class="palette-box" role="dialog" aria-label="Command palette">
-      <input id="palette-input" placeholder="Type a command: theme, layout, strict, goal, sound…" autocomplete="off">
-      <ul id="palette-list"></ul>
+      <input id="palette-input" placeholder="Type a command" aria-label="Command" autocomplete="off" spellcheck="false">
+      <ul id="palette-list" role="listbox"></ul>
     </div>
   </div>
 
+  <div id="tip" role="tooltip" hidden></div>
   <footer id="foot"></footer>
 </body>
 </html>

@@ -42,6 +42,8 @@ function draw() {
     ...shown.slice(0, 60).map((c, i) => {
       const li = document.createElement('li');
       li.className = (i === active ? 'active' : '') + (c.current ? ' current' : '');
+      li.setAttribute('role', 'option');
+      li.setAttribute('aria-selected', String(i === active));
       const g = document.createElement('small');
       g.textContent = c.group;
       li.append(g, document.createTextNode(c.label));

@@ -11,14 +11,15 @@
 use crate::engine::priority::{self, ItemReport};
 use crate::engine::skill::{bigram_key, LessonUpdate};
 use crate::engine::{biomech, migrate};
-use crate::layout::{is_typeable, Scope};
+use crate::layout::{is_typeable, unlock_key, Scope};
 use crate::metrics::{self, ChartSeries};
 use crate::model::{
-    CustomPack, DrillMode, FocusItem, FocusKind, GoalMix, InputMode, LessonMetrics, LessonPlan,
+    CustomPack, Domain, DrillMode, FocusItem, FocusKind, GoalMix, InputMode, LessonMetrics, LessonPlan,
     SessionRecord, UserProfile, PROFILE_VERSION,
 };
-use crate::session::{AlignOp, RawInput, TypingSession, WordResult};
-use crate::text::generator::{self, DomainWeights, GenRequest};
+use crate::session::{AlignOp, RawInput, TypingSession, WordResult, MAX_VALID_IKI_MS};
+use crate::text::corpus::goal_freq;
+use crate::text::generator::{self, GenRequest};
 use chrono::{DateTime, Local, Utc};
 use rand::Rng;
 use serde::{Deserialize, Serialize};
@@ -65,94 +66,176 @@ pub fn next_lesson<R: Rng>(
     prepare(profile, now);
     let scope = req.scope.unwrap_or(profile.scope);
     let goal = profile.goal;
-    let id = format!("{}-{:04x}", now.timestamp_millis(), rng.gen::<u16>());
     let mode = if req.mode == DrillMode::Sniper { DrillMode::Adaptive } else { req.mode };
-
-    let base_plan = |prompt: String, focus: Vec<FocusItem>, intent: String| LessonPlan {
-        id: id.clone(),
+    let mut plan = LessonPlan {
+        id: format!("{}-{:04x}", now.timestamp_millis(), rng.gen::<u16>()),
         mode,
         scope,
-        prompt,
-        focus,
-        intent,
+        prompt: String::new(),
+        focus: Vec::new(),
+        intent: String::new(),
         time_limit_secs: mode.duration_secs(),
         new_key: None,
         input_mode: profile.input_mode,
         pack: None,
         replaced: Vec::new(),
+        domain: None,
+        breaks: Vec::new(),
+        repeat: false,
     };
 
-    match mode {
-        DrillMode::Timed15 | DrillMode::Timed30 | DrillMode::Timed60 => {
-            let secs = mode.duration_secs().unwrap_or(30) as usize;
-            // Enough text for 240 WPM, so the text never runs out.
-            let prompt = generator::benchmark_text(secs * 20, rng);
-            let intent = format!(
-                "Benchmark: {} seconds of common words, untargeted, so scores compare over time.",
-                secs
-            );
-            return Ok(base_plan(prompt, Vec::new(), intent));
-        }
-        DrillMode::Custom => return custom_lesson(profile, req, base_plan(String::new(), Vec::new(), String::new())),
-        _ => {}
+    if let Some(secs) = mode.duration_secs() {
+        // Enough text for 240 WPM, so the text never runs out.
+        let text = generator::benchmark(secs as usize * 20, &profile.recent_sentences, rng);
+        plan.prompt = text.text;
+        plan.breaks = text.breaks;
+        plan.domain = Some(Domain::Prose);
+        plan.intent = format!("{} seconds of ordinary sentences, not aimed at anything, so scores compare over time.", secs);
+        return Ok(plan);
+    }
+    if mode == DrillMode::Custom {
+        return custom_lesson(profile, req, plan);
     }
 
     profile.skill.ensure_scope_open(scope, &goal, now);
-    let all_typeable: BTreeSet<char> = (' '..='~').filter(|c| is_typeable(*c)).collect();
-    let allowed: BTreeSet<char> = match mode {
-        // Code and finance practise real text, so every key is fair game.
-        DrillMode::Code | DrillMode::Finance => all_typeable,
-        _ => {
-            let a = profile.skill.allowed_chars();
-            if scope == Scope::All {
-                a
-            } else {
-                // Letters + Space + unlocked keys of the chosen scope.
-                a.into_iter()
-                    .filter(|c| *c == ' ' || c.is_ascii_alphabetic() || scope.contains(*c))
-                    .collect()
-            }
-        }
+    let everything: BTreeSet<char> = (' '..='~').filter(|c| is_typeable(*c)).collect();
+    let single_domain = match mode {
+        DrillMode::Prose => Some(Domain::Prose),
+        DrillMode::Code => Some(Domain::Code),
+        DrillMode::Finance => Some(Domain::Finance),
+        _ => None,
     };
-    let lesson_goal = match mode {
-        DrillMode::Code => GoalMix { prose: 0.0, code: 1.0, finance: 0.0 },
-        DrillMode::Finance => GoalMix { prose: 0.0, code: 0.0, finance: 1.0 },
-        _ => goal,
+    let mut allowed = match mode {
+        // You asked for real code or finance text, so every key is fair game.
+        DrillMode::Code | DrillMode::Finance => everything,
+        _ => profile.skill.allowed_chars(),
+    };
+    if scope != Scope::All && mode == DrillMode::Adaptive {
+        // "Letters" really means only letters. The other groups keep whole sentences (a
+        // row of bare numbers is not real text) and only narrow what is targeted.
+        if scope == Scope::Letters || !profile.skill.alphabet_complete() {
+            allowed.retain(|c| *c == ' ' || c.is_ascii_alphabetic() || scope.contains(*c));
+        }
+    }
+
+    let domain = match single_domain {
+        Some(d) => d,
+        None if mode == DrillMode::Drill || !profile.skill.alphabet_complete() => Domain::Prose,
+        None => match scope {
+            // The kind of text where that key group is most common.
+            Scope::Numbers => Domain::Finance,
+            Scope::Symbols => Domain::Code,
+            Scope::Letters | Scope::Punctuation => Domain::Prose,
+            Scope::All => next_domain(profile, &goal),
+        },
     };
 
+    // What matters depends on the text: `;` is worth practising for code, not for prose.
+    // Drills keep the full goal mix, because their items come from any lesson.
+    let lesson_goal = if mode == DrillMode::Drill { goal } else { GoalMix::only(domain) };
     let ranked = priority::rank(&profile.skill, &lesson_goal, now);
-    let focus = if mode == DrillMode::Drill {
+    let mut focus = if mode == DrillMode::Drill {
         drill_focus(&req.focus, &allowed, &ranked)?
     } else {
-        choose_focus(profile, &ranked, &allowed, scope)
+        choose_focus(profile, &ranked, &allowed, scope, single_domain.is_some())
     };
-    let density = match (mode, req.mode) {
-        (_, DrillMode::Sniper) => 0.6,
-        (DrillMode::Drill, _) => 0.85,
-        (DrillMode::Code | DrillMode::Finance, _) => 0.25,
+    let strength = match (mode, req.mode) {
+        (_, DrillMode::Sniper) | (DrillMode::Drill, _) => 1.0,
         _ => profile.skill.focus_density,
     };
     let wpm = current_wpm(profile).clamp(15.0, 150.0);
-    let secs = if mode == DrillMode::Drill { 20.0 } else { 45.0 };
+    let secs = if mode == DrillMode::Drill { 20.0 } else { f64::from(profile.lesson_secs) };
     let target_chars = (wpm * 5.0 * secs / 60.0).round() as usize;
-    let target_chars = if mode == DrillMode::Drill { target_chars.clamp(50, 160) } else { target_chars.clamp(90, 400) };
-    let domains = DomainWeights(lesson_goal.prose, lesson_goal.code, lesson_goal.finance);
-    let focus_items = focus_weights(&focus);
-    let prompt = generator::generate(
-        &GenRequest { allowed: &allowed, focus: &focus_items, density, domains, target_chars },
-        rng,
-    );
-    if prompt.is_empty() {
+    let target_chars = if mode == DrillMode::Drill { target_chars.clamp(50, 160) } else { target_chars.clamp(90, 1000) };
+
+    let items = focus_weights(&focus);
+    let request = GenRequest {
+        allowed: &allowed,
+        focus: &items,
+        strength,
+        domain,
+        target_chars,
+        recent: &profile.recent_sentences,
+    };
+    let text = if mode == DrillMode::Drill { generator::drill(&request, rng) } else { generator::generate(&request, rng) };
+    if text.text.is_empty() {
         return Err("Could not build a lesson from the unlocked keys. This is a bug; please report it.".to_string());
     }
-    let new_key = focus.iter().find(|f| f.kind == FocusKind::New).and_then(|f| f.item.chars().next());
-    let intent = intent_sentence(mode, &focus, density);
-    let mut plan = base_plan(prompt, focus, intent);
-    plan.new_key = new_key;
+
+    // Report what the text really contains, and never claim an item that is not in it.
+    let usual = goal_freq(&lesson_goal);
+    let len = text.text.chars().count() as f64;
+    for f in &mut focus {
+        let hits = generator::count_item(&text.text, &f.item);
+        let mut cs = f.item.chars();
+        let share = match (cs.next(), cs.next()) {
+            (Some(c), None) => usual.chars.get(&c),
+            _ => usual.bigrams.get(&f.item),
+        };
+        f.hits = hits as u32;
+        f.lift = share.map_or(0.0, |s| hits / (s * len));
+        // With little evidence the cost is an assumption that steers the choice above, not
+        // something we measured. Report 0, so the GUI does not call a key "your slowest"
+        // before you have typed it.
+        if ranked.iter().any(|r| r.item == f.item && r.attempts < 10) {
+            f.wpm_cost = 0.0;
+        }
+    }
+    // You chose what to drill, so a drill keeps everything it contains (whole words have no
+    // lift at all). Beginners' text is limited to a few keys, where lift means little.
+    let judge_lift = mode != DrillMode::Drill && profile.skill.alphabet_complete();
+    focus.retain(|f| f.hits > 0 && (!judge_lift || f.lift >= 1.1 || f.kind == FocusKind::New));
+
+    if mode != DrillMode::Drill {
+        profile.recent_sentences.extend(&text.used);
+        let extra = profile.recent_sentences.len().saturating_sub(generator::RECENT_LIMIT);
+        profile.recent_sentences.drain(..extra);
+        profile.recent_focus.push(focus.iter().map(|f| f.item.clone()).collect());
+        let extra = profile.recent_focus.len().saturating_sub(FOCUS_MEMORY);
+        profile.recent_focus.drain(..extra);
+    }
+    plan.new_key = focus.iter().find(|f| f.kind == FocusKind::New).and_then(|f| f.item.chars().next());
+    plan.intent = intent_sentence(mode, &focus);
+    plan.focus = focus;
+    plan.prompt = text.text;
+    plan.breaks = text.breaks;
+    // A drill mixes phrases from everywhere.
+    plan.domain = (mode != DrillMode::Drill).then_some(domain);
     Ok(plan)
 }
 
-/// Share of the targeted text for each focus item, proportional to its WPM cost
+/// How many lessons back the coach looks when rotating focus items.
+const FOCUS_MEMORY: usize = 4;
+/// Focus items per lesson. Few, because sentences can only lean towards so many at once.
+const FOCUS_ITEMS: usize = 4;
+
+/// Picks the kind of text for an adaptive lesson. Every domain earns its share of the
+/// goal mix each lesson, and the one with the largest balance goes next and pays 1. So a
+/// 50/30/20 mix gives exactly 5, 3 and 2 lessons out of 10, evenly spread.
+fn next_domain(profile: &mut UserProfile, goal: &GoalMix) -> Domain {
+    let mut best = Domain::Prose;
+    for d in Domain::ALL {
+        let share = goal.share(d);
+        let credit = &mut profile.domain_credit[d.index()];
+        // A domain taken out of the mix must not use up an old balance.
+        *credit = if share > 0.0 { *credit + share } else { f64::NEG_INFINITY };
+    }
+    for d in Domain::ALL {
+        if profile.domain_credit[d.index()] > profile.domain_credit[best.index()] {
+            best = d;
+        }
+    }
+    for c in &mut profile.domain_credit {
+        // JSON has no infinity: store "not in the mix" as an empty balance.
+        if !c.is_finite() {
+            *c = 0.0;
+        }
+    }
+    profile.domain_credit[best.index()] -= 1.0;
+    best
+}
+
+/// Importance of each focus item when sentences are scored, proportional to its WPM cost
 /// (practice time follows the payoff). A new key always gets at least a quarter so it
 /// is seen often enough to be measured; a small floor keeps cheap items in play.
 fn focus_weights(focus: &[FocusItem]) -> Vec<(String, f64)> {
@@ -170,7 +253,7 @@ fn focus_weights(focus: &[FocusItem]) -> Vec<(String, f64)> {
         .collect()
 }
 
-/// Rough current speed: the recent steering lessons if any, else the skill projection.
+/// Rough current speed, from the skill model.
 fn current_wpm(profile: &UserProfile) -> f64 {
     let p = priority::projected_wpm(&profile.skill, &profile.goal);
     if p.is_finite() && p > 0.0 {
@@ -180,36 +263,57 @@ fn current_wpm(profile: &UserProfile) -> f64 {
     }
 }
 
-/// New key first, then up to 2 due reviews, then the biggest bottlenecks.
+/// New key first, then one due review, then the biggest bottlenecks.
+///
+/// Two rules keep lessons varied. An item loses a third of its priority for each of the
+/// last few lessons it appeared in, so the same four symbols cannot hold every lesson.
+/// And overlapping items (`d`, `de`, `e`) are not picked together, because text rich in
+/// one is already rich in the others.
 fn choose_focus(
     profile: &UserProfile,
     ranked: &[ItemReport],
     allowed: &BTreeSet<char>,
     scope: Scope,
+    any_key: bool,
 ) -> Vec<FocusItem> {
+    let targetable = |c: char| c == ' ' || any_key || profile.skill.unlocked.contains(&unlock_key(c));
+    // Any sentence already practises `t` or `e` dozens of times, and no choice of text can
+    // change that much. Their slow *transitions* are what sentences can be chosen for.
+    let too_common = |r: &ItemReport| r.is_key && r.freq > 0.03 && profile.skill.alphabet_complete();
     let fits = |r: &ItemReport| {
-        r.item.trim() != ""
-            && r.item.chars().all(|c| allowed.contains(&c))
+        !r.item.trim().is_empty()
+            && !too_common(r)
+            && r.item.chars().all(|c| allowed.contains(&c) && targetable(c))
             && (scope == Scope::All || r.item.chars().any(|c| scope.contains(c)))
     };
     let mut out: Vec<FocusItem> = Vec::new();
     let push = |item: &str, kind: FocusKind, cost: f64, out: &mut Vec<FocusItem>| {
-        if !out.iter().any(|f| f.item == item) {
-            out.push(FocusItem { item: item.to_string(), kind, wpm_cost: cost });
+        let overlaps = |a: &str| a.contains(item.trim()) || item.contains(a.trim());
+        if !out.iter().any(|f| overlaps(&f.item)) {
+            out.push(FocusItem { item: item.to_string(), kind, wpm_cost: cost, hits: 0, lift: 0.0 });
         }
     };
     if let Some(k) = profile.skill.newest_key() {
-        let attempts = profile.skill.keys.get(&k).map(|s| s.attempts).unwrap_or(0);
+        let attempts = profile.skill.keys.get(&k).map_or(0, |s| s.attempts);
         if attempts < 60 && allowed.contains(&k) && (scope == Scope::All || scope.contains(k)) {
-            let cost = ranked.iter().find(|r| r.item == k.to_string()).map(|r| r.wpm_cost).unwrap_or(0.0);
-            push(&k.to_string(), FocusKind::New, cost, &mut out);
+            let item = k.to_string();
+            // Not in the ranking = never used by this kind of text, so nothing to target.
+            if let Some(r) = ranked.iter().find(|r| r.item == item) {
+                push(&item, FocusKind::New, r.wpm_cost, &mut out);
+            }
         }
     }
-    for r in ranked.iter().filter(|r| r.due && fits(r)).take(2) {
+    let rested = |r: &ItemReport| {
+        let recent = profile.recent_focus.iter().filter(|f| f.contains(&r.item)).count();
+        r.priority * 0.65f64.powi(recent as i32)
+    };
+    let mut order: Vec<(&ItemReport, f64)> = ranked.iter().filter(|r| fits(r)).map(|r| (r, rested(r))).collect();
+    order.sort_by(|a, b| b.1.total_cmp(&a.1));
+    if let Some((r, _)) = order.iter().find(|(r, _)| r.due) {
         push(&r.item, FocusKind::Review, r.wpm_cost, &mut out);
     }
-    for r in ranked.iter().filter(|r| fits(r) && r.priority > 0.0) {
-        if out.len() >= 6 {
+    for (r, p) in &order {
+        if out.len() >= FOCUS_ITEMS || *p <= 0.0 {
             break;
         }
         push(&r.item, FocusKind::Bottleneck, r.wpm_cost, &mut out);
@@ -220,15 +324,14 @@ fn choose_focus(
 fn drill_focus(items: &[String], allowed: &BTreeSet<char>, ranked: &[ItemReport]) -> Result<Vec<FocusItem>, String> {
     let mut out = Vec::new();
     for item in items {
-        let n = item.chars().count();
-        if n == 0 || n > 2 || !item.chars().all(|c| c == ' ' || allowed.contains(&c)) {
+        if !item.chars().all(|c| c == ' ' || allowed.contains(&c)) || !generator::is_drillable(item) {
             continue;
         }
         let cost = ranked.iter().find(|r| &r.item == item).map(|r| r.wpm_cost).unwrap_or(0.0);
-        out.push(FocusItem { item: item.clone(), kind: FocusKind::Recent, wpm_cost: cost });
+        out.push(FocusItem { item: item.clone(), kind: FocusKind::Recent, wpm_cost: cost, hits: 0, lift: 0.0 });
     }
     if out.is_empty() {
-        return Err("A drill needs at least one practisable item (a key or a two-key transition).".to_string());
+        return Err("A drill needs at least one practisable item (a key, a two-key transition or a word from the lessons).".to_string());
     }
     Ok(out)
 }
@@ -243,39 +346,27 @@ pub fn item_label(item: &str) -> String {
     }
 }
 
-fn intent_sentence(mode: DrillMode, focus: &[FocusItem], density: f64) -> String {
+fn intent_sentence(mode: DrillMode, focus: &[FocusItem]) -> String {
     let names = |kind: FocusKind| -> Vec<String> {
         focus.iter().filter(|f| f.kind == kind).map(|f| item_label(&f.item)).collect()
     };
     let mut parts: Vec<String> = Vec::new();
-    if let Some(k) = names(FocusKind::New).first() {
-        parts.push(format!("new key {}", k));
+    for (label, kind) in [
+        ("new key", FocusKind::New),
+        ("review", FocusKind::Review),
+        ("slowest", FocusKind::Bottleneck),
+        ("drilling", FocusKind::Recent),
+    ] {
+        let n = names(kind);
+        if !n.is_empty() {
+            parts.push(format!("{} {}", label, n.join(", ")));
+        }
     }
-    let rev = names(FocusKind::Review);
-    if !rev.is_empty() {
-        parts.push(format!("review {}", rev.join(", ")));
-    }
-    let bn: Vec<&FocusItem> = focus.iter().filter(|f| f.kind == FocusKind::Bottleneck).take(3).collect();
-    if !bn.is_empty() {
-        let total: f64 = bn.iter().map(|f| f.wpm_cost).sum();
-        let list: Vec<String> = bn.iter().map(|f| item_label(&f.item)).collect();
-        parts.push(format!("{} (worth about {:.1} WPM together)", list.join(", "), total));
-    }
-    let recent = names(FocusKind::Recent);
-    if !recent.is_empty() {
-        parts.push(format!("last lesson's misses {}", recent.join(", ")));
-    }
-    let what = match mode {
-        DrillMode::Code => "Real code",
-        DrillMode::Finance => "Finance text",
-        DrillMode::Drill => "Micro-drill",
-        _ => "Adaptive",
-    };
     if parts.is_empty() {
-        format!("{}: natural text to gather evidence on your keys.", what)
-    } else {
-        format!("{}: {}. {:.0}% of the text targets these.", what, parts.join("; "), density * 100.0)
+        return "Natural text to gather evidence on your keys.".to_string();
     }
+    let what = if mode == DrillMode::Drill { "Phrases" } else { "Sentences" };
+    format!("{} chosen because they are rich in: {}.", what, parts.join("; "))
 }
 
 fn custom_lesson(profile: &mut UserProfile, req: &LessonRequest, mut plan: LessonPlan) -> Result<LessonPlan, String> {
@@ -403,6 +494,19 @@ pub fn complete_lesson(
     let chart = metrics::chart_series(&session);
     let goal = profile.goal;
     let projected_before = priority::projected_wpm(&profile.skill, &goal);
+    // How far off was the model for exactly this text? Drills are too short to tell.
+    if plan.mode != DrillMode::Drill {
+        let typed: Vec<&str> = session.word_results().iter().map(|w| w.target.as_str()).collect();
+        let predicted = priority::predicted_ms(&profile.skill, &typed.join(" "));
+        // Leave out the part of each long pause that is "looking away", not typing.
+        let away: f64 = session
+            .keystrokes()
+            .iter()
+            .filter_map(|k| k.iki_ms)
+            .map(|iki| (iki - MAX_VALID_IKI_MS).max(0.0))
+            .sum();
+        profile.skill.observe_total_time(predicted, session.elapsed_ms() - away);
+    }
     let update = profile.skill.observe_lesson(&session, &goal, plan.mode.steers_controller(), now);
     let projected_after = priority::projected_wpm(&profile.skill, &goal);
     let (unlock_progress, next_key) = profile.skill.unlock_progress(&goal);
@@ -420,10 +524,12 @@ pub fn complete_lesson(
         }
     }
 
-    // Personal best per mode (custom text is not comparable, so it has none).
+    // Personal best per mode. Custom text and drills are not comparable, and typing the
+    // same text again is easier, so none of those count.
     let pb_key = plan.mode.label().to_string();
     let previous_best = profile.best_wpm.get(&pb_key).copied();
-    let personal_best = plan.mode != DrillMode::Custom
+    let personal_best = !matches!(plan.mode, DrillMode::Custom | DrillMode::Drill)
+        && !plan.repeat
         && m.accuracy_pct >= 90.0
         && previous_best.map_or(true, |b| m.net_wpm > b);
     if personal_best {
@@ -452,6 +558,7 @@ pub fn complete_lesson(
         scope: plan.scope,
         projected_wpm: Some(projected_after),
         unlocked: update.unlocked,
+        domain: plan.domain,
     };
     let top_costs = priority::rank(&profile.skill, &goal, now)
         .into_iter()
@@ -580,12 +687,10 @@ pub fn autopsy(session: &TypingSession, base: f64) -> Autopsy {
     confusions.truncate(5);
 
     // Micro-drill: the worst misses first, then the slowest transitions.
-    let mut drill: Vec<String> = missed.iter().take(2).map(|m| m.item.clone()).collect();
-    for s in slowest.iter().filter(|s| s.pct_slower > 25.0) {
-        if drill.len() >= 4 {
-            break;
-        }
-        if !drill.contains(&s.item) {
+    let worst = missed.iter().take(2).chain(slowest.iter().filter(|s| s.pct_slower > 25.0));
+    let mut drill: Vec<String> = Vec::new();
+    for s in worst.filter(|s| generator::is_drillable(&s.item)) {
+        if drill.len() < 4 && !drill.contains(&s.item) {
             drill.push(s.item.clone());
         }
     }
@@ -660,6 +765,19 @@ mod tests {
         let plan = next_lesson(&mut p, &req, now, &mut rng).unwrap();
         assert!(plan.prompt.contains(&item));
         assert_eq!(plan.focus[0].kind, FocusKind::Recent);
+    }
+
+    #[test]
+    fn a_word_drill_says_which_word_it_drills() {
+        let mut rng = StdRng::seed_from_u64(9);
+        let mut p = fresh_profile();
+        let now = Utc::now();
+        prepare(&mut p, now);
+        p.skill.unlocked.extend('a'..='z');
+        let req = LessonRequest { mode: DrillMode::Drill, focus: vec!["quick".into()], ..Default::default() };
+        let plan = next_lesson(&mut p, &req, now, &mut rng).unwrap();
+        assert!(plan.focus.iter().any(|f| f.item == "quick" && f.hits > 0), "{:?}", plan.focus);
+        assert!(plan.intent.contains("quick"));
     }
 
     #[test]

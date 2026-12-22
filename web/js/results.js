@@ -1,150 +1,121 @@
-// results.js: the result screen. Everything shown here was computed by the Rust
-// engine when it replayed your input log; this file only draws it.
+// results.js: the result screen. Every number was computed by the Rust engine when it
+// replayed your input log; this file only draws it.
+//
+// Reading order: how fast was I (compared with my usual)? where in the text did it go
+// wrong? what is worth another 20 seconds?
 
-const $ = (id) => document.getElementById(id);
+import { h, itemLabel, itemName, keycap, delta, plural } from './dom.js';
+import { timeline } from './charts.js';
 
-// A focus item for humans: " t" = word start t, "e " = e then space.
-export function itemLabel(item) {
-  if (item.length === 2 && item[0] === ' ') return `␣${item[1]}`;
-  if (item.length === 2 && item[1] === ' ') return `${item[0]}␣`;
-  return item;
+// "3 WPM above your usual 71", or nothing for the first lessons.
+function versus(now, usual, unit, digits) {
+  const d = delta(now, usual, unit, digits);
+  if (!d) return null;
+  const cls = d.d === 0 ? '' : d.d > 0 ? 'up' : 'down';
+  return h('span', { class: `versus ${cls}` }, `${d.text} your usual ${usual.toFixed(digits)}`);
 }
 
-function el(tag, cls, text) {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  if (text != null) e.textContent = text;
-  return e;
+// Pace over the lesson. One second holds only a handful of keys, so each point averages
+// the seconds around it; the raw per-second numbers jump in steps of 12 WPM.
+function paceChart(chart, average) {
+  const raw = chart.raw_wpm;
+  const points = raw.map((_, i) => {
+    const near = raw.slice(Math.max(0, i - 1), i + 2);
+    const v = near.reduce((a, b) => a + b, 0) / near.length;
+    const errors = chart.errors[i] || 0;
+    return {
+      line: v,
+      bad: errors > 0,
+      tip: `${i + 1}s: ${Math.round(v)} wpm${errors ? `\n${plural(errors, 'wrong key')}` : ''}`,
+    };
+  });
+  return timeline(points, { height: 130, dots: false, minSpan: 60, label: 'Typing pace over the lesson', reference: { value: average, label: 'average' } });
 }
 
-// Small SVG line chart: raw and net WPM per second, red ticks on seconds with errors.
-export function lineChart(series, { height = 120, labels = [] } = {}) {
-  const n = Math.max(...series.map((s) => s.values.length), 2);
-  const max = Math.max(10, ...series.flatMap((s) => s.values.filter(Number.isFinite))) * 1.1;
-  const W = 600;
-  const x = (i) => (i / (n - 1)) * W;
-  const y = (v) => height - (v / max) * height;
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  svg.setAttribute('viewBox', `0 0 ${W} ${height}`);
-  svg.setAttribute('preserveAspectRatio', 'none');
-  for (const s of series) {
-    if (s.kind === 'marks') {
-      s.values.forEach((v, i) => {
-        if (!v) return;
-        const r = document.createElementNS(svg.namespaceURI, 'rect');
-        r.setAttribute('x', x(i) - 1.5);
-        r.setAttribute('y', height - 8);
-        r.setAttribute('width', 3);
-        r.setAttribute('height', 8);
-        r.setAttribute('class', 'mark-err');
-        svg.appendChild(r);
-      });
-      continue;
-    }
-    const pts = s.values.map((v, i) => (Number.isFinite(v) ? `${x(i)},${y(v)}` : null)).filter(Boolean);
-    const p = document.createElementNS(svg.namespaceURI, 'polyline');
-    p.setAttribute('points', pts.join(' '));
-    p.setAttribute('class', s.cls);
-    p.setAttribute('vector-effect', 'non-scaling-stroke');
-    svg.appendChild(p);
-  }
-  const wrap = el('div', 'chart-wrap');
-  wrap.appendChild(svg);
-  const axis = el('div', 'chart-axis');
-  axis.append(el('span', null, `${Math.round(max)} wpm`), ...labels.map((l) => el('span', null, l)));
-  wrap.appendChild(axis);
-  return wrap;
-}
-
-function list(title, rows) {
-  const box = el('div', 'panel');
-  box.appendChild(el('h3', null, title));
-  const ul = el('ul', 'rows');
-  for (const [a, b] of rows) {
-    const li = el('li');
-    li.append(el('span', 'k', a), el('span', 'v', b));
-    ul.appendChild(li);
-  }
-  box.appendChild(ul);
+// The lesson text again, tinted where you hesitated and marked where you slipped.
+function replayText(words, breaks) {
+  const rowEnds = new Set(breaks);
+  const box = h('p', { class: 'replay' });
+  words.forEach((w, i) => {
+    const slower = Math.round((Math.exp(w.heat) - 1) * 100);
+    const pace = slower >= 5 ? `${slower}% slower than your par` : slower <= -5 ? `${-slower}% faster than your par` : 'at your par';
+    box.append(
+      h('span', {
+        class: `rw${w.correct ? '' : ' wrong'}`,
+        style: { '--heat': Math.max(0, Math.min(1, (w.heat - 0.1) / 0.6)).toFixed(2) },
+        'data-tip': w.correct ? pace : `you typed "${w.typed}"`,
+      }, w.target),
+      ' ',
+    );
+    if (rowEnds.has(i)) box.append(h('br'));
+  });
   return box;
 }
 
-export function renderResult(out, state) {
-  const m = out.metrics;
-  $('r-wpm').textContent = Math.round(m.net_wpm);
-  $('r-acc').textContent = `${Math.floor(m.accuracy_pct)}%`;
-  const minor = [
-    ['raw', Math.round(m.raw_wpm)],
-    ['burst', Math.round(m.burst_wpm)],
-    ['consistency', `${Math.round(m.consistency_pct)}%`],
-    ['time', `${m.duration_secs.toFixed(1)}s`],
-    ['keys', `${m.correct_keystrokes}/${m.total_keystrokes}`],
-  ];
-  $('r-minor').replaceChildren(
-    ...minor.map(([k, v]) => {
-      const d = el('div');
-      d.append(el('small', null, k), el('span', null, String(v)));
-      return d;
-    }),
-  );
-
-  // Personal best / unlock / projection line.
-  const notes = [];
-  if (out.personal_best) notes.push(`★ personal best for ${state.lastMode}${out.previous_best ? ` (was ${Math.round(out.previous_best)})` : ''}`);
-  if (out.update.unlocked) notes.push(`✓ unlocked ${out.update.unlocked}`);
-  else if (out.next_key) notes.push(`next key ${out.next_key}: ${Math.round(out.unlock_progress * 100)}% ready`);
-  const delta = out.projected_after - out.projected_before;
-  notes.push(`projected ${out.projected_after.toFixed(1)} wpm (${delta >= 0 ? '+' : ''}${delta.toFixed(2)})`);
-  $('r-pb').hidden = false;
-  $('r-pb').textContent = notes.join('   ·   ');
-
-  $('r-chart').replaceChildren(
-    lineChart(
-      [
-        { values: out.chart.raw_wpm, cls: 'line-raw' },
-        { values: out.chart.net_wpm, cls: 'line-net' },
-        { values: out.chart.errors, kind: 'marks' },
-      ],
-      { labels: ['raw', 'net'] },
-    ),
-  );
-
-  // Hesitation strip: each word tinted by how much slower than your par it was.
-  const heat = $('r-heat');
-  heat.replaceChildren(
-    ...out.autopsy.words.map((w) => {
-      const s = el('span', `hw${w.correct ? '' : ' wrong'}`, w.target);
-      const h = Math.max(0, Math.min(1, w.heat / 0.7));
-      s.style.setProperty('--h', h.toFixed(2));
-      s.title = w.correct
-        ? `${Math.round((Math.exp(w.heat) - 1) * 100)}% vs par`
-        : `typed "${w.typed}"`;
-      return s;
-    }),
-  );
-
-  // Autopsy.
-  const a = out.autopsy;
+function mistakes(a) {
   const e = a.errors;
+  const left = [[e.substitutions, 'wrong key'], [e.omissions, 'skipped letter'], [e.insertions, 'extra letter'], [e.transpositions, 'swapped pair']]
+    .filter(([n]) => n > 0)
+    .map(([n, name]) => plural(n, name));
+  if (!left.length && !e.corrected) return h('p', { class: 'quiet' }, 'No mistakes.');
   const parts = [];
-  const errRows = [
-    ['wrong key', e.substitutions],
-    ['skipped', e.omissions],
-    ['extra', e.insertions],
-    ['swapped', e.transpositions],
-    ['fixed', e.corrected],
-  ].filter(([, n]) => n > 0);
-  if (errRows.length) parts.push(list('errors', errRows.map(([k, n]) => [k, String(n)])));
-  if (a.slowest.length) parts.push(list('slowest this lesson', a.slowest.map((s) => [itemLabel(s.item), `+${Math.round(s.pct_slower)}%`])));
-  if (a.missed.length) parts.push(list('missed', a.missed.map((s) => [itemLabel(s.item), `×${s.count}`])));
-  if (a.confusions.length) parts.push(list('typed instead', a.confusions.map(([p, n]) => [p.replace('>', ' → '), `×${n}`])));
-  $('r-autopsy').replaceChildren(...parts);
+  if (e.corrected) parts.push(`You fixed ${plural(e.corrected, 'typo')} on the way`);
+  if (left.length) parts.push(`${e.corrected ? 'left' : 'You left'} ${left.join(', ')}`);
+  const box = h('div', {}, h('p', {}, `${parts.join(' and ')}.`));
+  if (a.missed.length) {
+    box.append(h('p', { class: 'row' }, 'Missed ', ...a.missed.map((m) => keycap(m.item, `missed ${plural(m.count, 'time')}`))));
+  }
+  if (a.confusions.length) {
+    box.append(h('p', { class: 'row' }, 'Typed ', ...a.confusions.slice(0, 3).flatMap(([pair], i) => {
+      const [want, got] = pair.split('>');
+      return [i ? ', ' : '', h('kbd', { class: 'item' }, itemLabel(got)), ' for ', h('kbd', { class: 'item' }, itemLabel(want))];
+    })));
+  }
+  return box;
+}
 
-  // Return on practice: what is worth the most WPM now.
-  const roi = out.top_costs.map((r) => [itemLabel(r.item), `${r.wpm_cost.toFixed(2)} wpm`]);
-  $('r-roi').replaceChildren(roi.length ? list('worth the most wpm', roi) : el('span'));
+function slowest(items) {
+  if (!items.length) return h('p', { class: 'quiet' }, 'Nothing was much slower than your par.');
+  const max = Math.max(...items.map((s) => s.pct_slower));
+  return h('ul', { class: 'bars' }, items.map((s) => h('li', { 'data-tip': `${itemName(s.item)}: ${Math.round(s.ms)} ms, ${plural(s.count, 'time')}` },
+    h('kbd', { class: 'item' }, itemLabel(s.item)),
+    h('div', { class: 'track' }, h('div', { style: { width: `${(s.pct_slower / max) * 100}%` } })),
+    h('span', {}, `${Math.round(s.pct_slower)}% slower`))));
+}
 
-  const drill = $('drill-btn');
-  drill.hidden = a.drill.length === 0;
-  drill.title = a.drill.length ? `20 seconds on ${a.drill.map(itemLabel).join(', ')}` : '';
+export function renderResult(root, res, plan) {
+  const out = res.outcome;
+  const m = out.metrics;
+  const a = out.autopsy;
+  // A drill is hard on purpose and code is slower than prose: only compare like with like.
+  const comparable = !['Drill', 'Custom'].includes(plan.mode);
+  const same = res.before.by_domain.find(([d, , n]) => d === plan.domain && n >= 3);
+  const usualWpm = comparable ? (same ? same[1] : res.before.wpm) : null;
+  const usualAcc = comparable ? res.before.accuracy : null;
+
+  const news = [];
+  if (out.personal_best && out.previous_best) news.push(`Personal best for ${out.record_label ?? plan.mode.toLowerCase()}, was ${Math.round(out.previous_best)}`);
+  if (out.update.unlocked) news.push(['New key to work on: ', h('kbd', { class: 'item' }, out.update.unlocked)]);
+
+  const drill = a.drill.length > 0;
+  root.replaceChildren(
+    h('div', { class: 'score' },
+      h('div', { class: 'big' }, h('strong', {}, String(Math.round(m.net_wpm))), h('span', {}, 'wpm'), versus(m.net_wpm, usualWpm, '', 0)),
+      h('div', { class: 'big' }, h('strong', {}, `${Math.floor(m.accuracy_pct)}%`), h('span', {}, 'accuracy'), versus(m.accuracy_pct, usualAcc, '', 0)),
+      h('dl', { class: 'facts' },
+        h('div', { 'data-tip': 'All keys, mistakes included' }, h('dt', {}, 'raw'), h('dd', {}, String(Math.round(m.raw_wpm)))),
+        h('div', { 'data-tip': 'Your fastest single word' }, h('dt', {}, 'best word'), h('dd', {}, String(Math.round(m.burst_wpm)))),
+        h('div', { 'data-tip': 'How even your pace was (100% = perfectly steady)' }, h('dt', {}, 'steadiness'), h('dd', {}, `${Math.round(m.consistency_pct)}%`)),
+        h('div', {}, h('dt', {}, 'time'), h('dd', {}, `${Math.round(m.duration_secs)}s`)))),
+    ...news.map((n) => h('p', { class: 'news' }, ...[n].flat())),
+    replayText(a.words, plan.breaks),
+    paceChart(out.chart, m.raw_wpm),
+    h('div', { class: 'cols' },
+      h('section', {}, h('h2', {}, 'Mistakes'), mistakes(a)),
+      h('section', {}, h('h2', {}, 'Slowest moves'), slowest(a.slowest))),
+    h('div', { class: 'actions' },
+      h('button', { class: 'primary', 'data-action': 'next' }, 'Next lesson ', h('kbd', {}, 'Space')),
+      drill && h('button', { 'data-action': 'drill' }, 'Drill ', ...a.drill.map((i) => h('kbd', { class: 'item' }, itemLabel(i))), ' for 20s ', h('kbd', {}, 'D')),
+      h('button', { 'data-action': 'retry' }, 'Same text again ', h('kbd', {}, 'R'))),
+  );
 }

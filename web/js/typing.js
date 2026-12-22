@@ -17,6 +17,9 @@
 //   browser to recompute layout mid-keystroke ("layout thrashing").
 
 const MAX_EXTRAS = 12;
+// Lessons up to this many rows are shown whole; longer text scrolls.
+const MAX_ROWS = 6;
+const TIMED_ROWS = 3;
 
 export class TypingState {
   constructor(prompt, strict) {
@@ -115,18 +118,30 @@ export class TypingView {
     this.wordEls = [];
     this.positions = []; // positions[w][k] = {x, y} of letter k's left edge; last = word end
     this.lineHeight = 0;
+    this.width = 0;
+    this.rows = 1; // rows visible at once
+    this.lines = 1; // rows in the whole text
     this.scrollLine = 0;
     this.dirty = new Set();
     this.frame = 0;
     this.state = null;
     this.onFrame = null; // hook for the keyboard cue (called once per painted frame)
-    new ResizeObserver(() => this.remeasure()).observe(wrapEl);
+    // Only a new width moves letters; the height changes because we set it ourselves.
+    new ResizeObserver((entries) => {
+      const w = entries[0].contentRect.width;
+      if (w !== this.width) { this.width = w; this.remeasure(); }
+    }).observe(wrapEl);
   }
 
-  render(state) {
+  // breaks: word indexes after which a new row starts. code: mark row ends with a return
+  // sign (Enter works there as well as Space).
+  render(state, { breaks = [], code = false, timed = false } = {}) {
     this.state = state;
+    this.maxRows = timed ? TIMED_ROWS : MAX_ROWS;
+    const rowEnds = new Set(breaks);
+    this.wrapEl.classList.toggle('code', code);
     const frag = document.createDocumentFragment();
-    this.wordEls = state.words.map((w) => {
+    this.wordEls = state.words.map((w, i) => {
       const el = document.createElement('span');
       el.className = 'word';
       el.textContent = '';
@@ -137,6 +152,12 @@ export class TypingView {
         el.appendChild(l);
       }
       frag.appendChild(el);
+      if (rowEnds.has(i)) {
+        if (code) el.classList.add('row-end');
+        const br = document.createElement('span');
+        br.className = 'br';
+        frag.appendChild(br);
+      }
       return el;
     });
     this.textEl.replaceChildren(frag);
@@ -166,6 +187,10 @@ export class TypingView {
     // Each word box is exactly one line tall (CSS: flex-wrap, no row gap), so its height
     // is the line pitch used for scrolling.
     this.lineHeight = this.wordEls.length ? this.wordEls[0].getBoundingClientRect().height : 40;
+    const last = this.positions[this.positions.length - 1];
+    this.lines = last ? Math.round(last[0].y / this.lineHeight) + 1 : 1;
+    this.rows = Math.min(this.lines, this.maxRows);
+    this.wrapEl.style.height = `${this.rows * this.lineHeight}px`;
     this.paintCaret();
   }
 
@@ -220,11 +245,13 @@ export class TypingView {
     const pts = this.positions[w];
     const k = Math.min((s.typed[w] || '').length, pts.length - 1);
     const p = pts[k];
-    // Keep the caret on the second visible line: scroll the text up by whole lines.
+    // Text that does not fit scrolls by whole lines and keeps the caret on the second one,
+    // so you always see what comes next. It stops at the end instead of showing blank rows.
     const line = Math.round(p.y / this.lineHeight);
-    if (line - this.scrollLine >= 2) {
-      this.scrollLine = line - 1;
-      this.textEl.style.transform = `translateY(${-this.scrollLine * this.lineHeight}px)`;
+    const scroll = Math.max(0, Math.min(line - 1, this.lines - this.rows));
+    if (scroll !== this.scrollLine) {
+      this.scrollLine = scroll;
+      this.textEl.style.transform = `translateY(${-scroll * this.lineHeight}px)`;
     }
     const y = p.y - this.scrollLine * this.lineHeight;
     this.caretEl.style.transform = `translate(${p.x}px, ${y}px)`;

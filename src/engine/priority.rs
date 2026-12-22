@@ -8,7 +8,9 @@
 //!   towards the transition's own data as samples accumulate (shrinkage again).
 //! - Each error costs `correction_ms` (measured Backspace + retype time).
 //! - Average milliseconds per character `M` = sum over goal transitions of
-//!   `frequency x (expected time + error rate x correction cost)`. WPM = 12000 / M.
+//!   `frequency x (expected time + error rate x correction cost) x time factor`.
+//!   WPM = 12000 / M. The time factor is learned from whole lessons: it covers what
+//!   per-key timings cannot see (hesitation, reading, the occasional very slow key).
 //! - An item's "WPM cost" is the WPM you would gain if that item alone were typed at
 //!   par (residual 0, error rate at most 2%). Ranking by it is the ROI ordering.
 
@@ -88,18 +90,30 @@ fn key_error(skill: &SkillModel, c: char) -> f64 {
     skill.keys.get(&c).map(ItemStat::error_rate).unwrap_or(PAR_ERROR)
 }
 
+/// Expected milliseconds for one transition, errors included, before the time factor.
+fn transition_ms(skill: &SkillModel, p: char, c: char) -> f64 {
+    let base = skill.base();
+    let t = (base + biomech::effect(Some(p), c) + bigram_residual(skill, p, c, base)).exp();
+    t + key_error(skill, c) * skill.correction_cost()
+}
+
 /// Average milliseconds per character on the goal text.
 fn ms_per_char(skill: &SkillModel, freq: &Freq) -> f64 {
-    let base = skill.base();
-    let corr = skill.correction_cost();
-    let mut total = 0.0;
-    for (bg, f) in &freq.bigrams {
-        let mut cs = bg.chars();
-        let (Some(p), Some(c)) = (cs.next(), cs.next()) else { continue };
-        let t = (base + biomech::effect(Some(p), c) + bigram_residual(skill, p, c, base)).exp();
-        total += f * (t + key_error(skill, c) * corr);
-    }
-    total
+    let sum: f64 = freq
+        .bigrams
+        .iter()
+        .filter_map(|(bg, f)| {
+            let mut cs = bg.chars();
+            Some(f * transition_ms(skill, cs.next()?, cs.next()?))
+        })
+        .sum();
+    sum * skill.time_factor()
+}
+
+/// What the per-key model alone predicts for typing `text`, in milliseconds. Comparing
+/// this with the real lesson time gives the time factor.
+pub fn predicted_ms(skill: &SkillModel, text: &str) -> f64 {
+    text.chars().zip(text.chars().skip(1)).map(|(p, c)| transition_ms(skill, p, c)).sum()
 }
 
 /// Your projected WPM on the goal mix, from the skill model alone.
@@ -119,7 +133,8 @@ pub fn rank(skill: &SkillModel, goal: &GoalMix, now: DateTime<Utc>) -> Vec<ItemR
     let corr = skill.correction_cost();
     let m = ms_per_char(skill, &freq);
     let wpm = |ms: f64| if ms > 0.0 { 12_000.0 / ms } else { 0.0 };
-    let gain_to_wpm = |saved: f64| (wpm(m - saved.min(m * 0.9)) - wpm(m)).max(0.0);
+    let factor = skill.time_factor();
+    let gain_to_wpm = |saved: f64| (wpm(m - (saved * factor).min(m * 0.9)) - wpm(m)).max(0.0);
 
     // Per-key aggregates over all transitions into the key.
     let mut key_saving: BTreeMap<char, f64> = BTreeMap::new();
@@ -209,9 +224,21 @@ fn report(
     }
 }
 
-/// Your measured cost per motion class, from transitions with data.
+/// Your measured cost per motion class, compared with your average transition.
+///
+/// The average comes from the same statistics, not from `skill.base()`: base follows your
+/// latest lessons, while a transition you rarely type still remembers older, slower ones.
+/// Against base, nearly every class of an improving typist would look slow.
 pub fn feature_costs(skill: &SkillModel) -> Vec<FeatureCost> {
-    let base = skill.base();
+    let (sum, n) = skill
+        .bigrams
+        .values()
+        .filter(|st| st.n >= 1.0)
+        .fold((0.0, 0.0), |(sum, n), st| (sum + st.mean * st.n, n + st.n));
+    if n == 0.0 {
+        return Vec::new();
+    }
+    let average = sum / n;
     let mut groups: BTreeMap<String, (f64, f64)> = BTreeMap::new();
     let mut add = |label: &str, r: f64, n: f64| {
         let e = groups.entry(label.to_string()).or_insert((0.0, 0.0));
@@ -224,7 +251,7 @@ pub fn feature_costs(skill: &SkillModel) -> Vec<FeatureCost> {
         }
         let mut cs = bg.chars();
         let (Some(p), Some(c)) = (cs.next(), cs.next()) else { continue };
-        let r = st.mean - base;
+        let r = st.mean - average;
         if let Some(rel) = biomech::relation(p, c) {
             add(rel.label(), r, st.n);
             if rel == Relation::WordStart {

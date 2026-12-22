@@ -68,12 +68,7 @@ Toolchain: rustc 1.100 (`File::try_lock` is available), node 26.
     - Unlocked set = all v1 unlocked keys.
     - A backup `profile.v1.backup.json` is written before the first v2 save.
 - `text/`:
-  - `corpus.rs`: hand-compiled, frequency-ordered English words (Zipf weight `1/(rank+2)`), real code lines and identifiers, finance sentences, and prose sentences.
-  - `generator.rs`: candidate units whose characters are all allowed.
-    - Score = naturalness × (1 + γ · target density).
-    - A lesson alternates natural chunks (sentences or lines) with targeted words.
-    - Diversity: no repeats within the lesson; recently used units are penalised.
-    - A small set of real-world patterns (`(word)`, `$12.50`, `14%`, `a_b`, `x=1;` …) is used only when a target character appears in no allowed unit, and is filtered by the allowed set.
+  - Rewritten on 2026-12-23. See "Text engine v3" at the end.
     - Custom text: typographic punctuation is mapped to ASCII and reported; anything still untypeable fails loudly; long texts are split into passages and saved as packs.
 - `coach.rs`: the single service used by both the TUI and the GUI.
   - `next_lesson(profile, request) → LessonPlan` (with a plain-English intent sentence and focus items).
@@ -107,3 +102,17 @@ Toolchain: rustc 1.100 (`File::try_lock` is available), node 26.
 - **Retry**: `POST /api/retry {id}` re-issues the same text under a new id (the server keeps the last completed plan), so the browser never supplies scoring text.
 - **Warm start trusts v1 par as 500 samples** (about two lessons) and weights it by real sample counts; equal weighting let rare slow symbols inflate par.
 - **GUI files**: `web/js/{main,api,typing,results,insights,keyboard,sound,palette}.js`.
+
+## Text engine v3 (2026-12-23)
+v2 mixed sentences with injected target words. On real logs, 55% of what was typed was not part of a sentence. v3 never injects: it **selects** real passages.
+
+- **Corpus** (`src/text/corpus/{prose,code,finance}.txt`): original text, one passage per line (code: a blank line separates snippets, `//!` starts a comment). `#` is a digit slot in prose and finance, filled with new digits each time.
+- **Candidates** are runs of consecutive whole sentences from one passage. Each is scored by how dense it is in the focus items, as a z-score against all candidates, and drawn with probability proportional to `exp(3 * strength * score)`. Sentences seen in the last 500 are held back, and an item already covered in the lesson counts for less.
+- **One kind of text per lesson.** Adaptive lessons rotate prose, code and finance in proportion to the goal mix (`domain_credit`). Weak spots are ranked by the text of that lesson.
+- **Focus** is at most four items. An item loses weight (x0.65) for each of the last four lessons that used it, so no key is targeted every time. Only items the text really contains more often than usual (1.1x) are reported.
+- **Beginners** without the full alphabet get phrases and word runs made of their unlocked keys. Once all 26 letters are unlocked, text may contain every key.
+- **Row breaks**: `LessonPlan.breaks` lists the words after which the screen starts a new row. It is still one typed space; Enter is accepted too.
+- **Time factor**: actual / predicted lesson time, learned slowly, corrects the projected WPM (it used to read far too high). The GUI shows the median of your last ten lessons instead of a projection.
+- **Simulation**: rare weak keys keep the 2x practice assertion. For very common letters real sentences leave less room than word lists did, so the threshold is 1.1x (measured 1.14x over four seeds).
+- **`src/analytics.rs`**: recent speed, practice days and trouble words. A word is compared with the median pace of its own lesson, and a kind of movement with your average movement, so older and slower lessons do not make everything look slow.
+- **Local only**: requests with a foreign `Host` or `Origin` get 403, so other websites cannot reach the server.

@@ -6,7 +6,10 @@
 //   keyboard.js - physical keyboard presets, next-key cue, heatmap
 //   results.js  - result screen (all numbers come from the server)
 //   insights.js - analytics screen
-//   palette.js  - command palette (all settings)
+//   settings.js - settings screen
+//   charts.js   - the line chart and the practice calendar
+//   dom.js      - element builder, labels, the tooltip
+//   palette.js  - command palette (every action and setting by name)
 //   sound.js    - optional Web Audio key sounds
 //
 // The browser records raw keys with timestamps and sends the log to the server when
@@ -16,8 +19,10 @@
 import { api } from './api.js';
 import { TypingState, TypingView } from './typing.js';
 import { Keyboard } from './keyboard.js';
-import { renderResult, itemLabel } from './results.js';
+import { renderResult } from './results.js';
 import { renderInsights } from './insights.js';
+import { renderSettings } from './settings.js';
+import { h, itemLabel, itemName, keycap, initTooltip, hideTip } from './dom.js';
 import { initPalette, openPalette, isOpen } from './palette.js';
 import { playKey } from './sound.js';
 
@@ -50,39 +55,45 @@ function showError(err) {
   console.error(err);
 }
 
+const VIEWS = ['typing', 'result', 'insights', 'settings', 'custom'];
+
 function show(name) {
   app.view = name;
-  for (const v of ['typing', 'result', 'insights', 'custom']) $(`view-${v}`).hidden = v !== name;
+  for (const v of VIEWS) $(`view-${v}`).hidden = v !== name;
+  for (const b of document.querySelectorAll('[data-view]')) b.setAttribute('aria-current', String(b.dataset.view === name));
+  markMode();
   document.body.classList.remove('focus');
+  document.body.dataset.view = name;
+  hideTip();
+  window.scrollTo(0, 0);
   drawFooter();
 }
 
 function drawFooter() {
-  const ctx = app.view === 'result' ? 'result' : app.view === 'typing' ? 'typing' : null;
-  const items = app.meta.shortcuts.filter((s) => s.context === 'global' || s.context === ctx);
-  $('foot').replaceChildren(
-    ...items.map((s) => {
-      const span = document.createElement('span');
-      const k = document.createElement('kbd');
-      k.textContent = s.keys;
-      span.append(k, ` ${s.description.toLowerCase()}`);
-      return span;
-    }),
-  );
+  const ctx = app.view === 'typing' || app.view === 'result' ? app.view : 'screen';
+  const seen = new Set();
+  // The result screen lists two ways to repeat a text; one is enough for the footer.
+  const items = app.meta.shortcuts
+    .filter((s) => s.context === ctx || s.context === 'global')
+    .filter((s) => !seen.has(s.description) && seen.add(s.description));
+  $('foot').replaceChildren(...items.map((s) => h('span', {}, h('kbd', {}, s.keys), ` ${s.description}`)));
 }
 
 function applyState(state) {
   app.state = state;
   document.documentElement.dataset.theme = state.theme;
-  $('projected').textContent = `${state.projected_wpm.toFixed(0)} wpm projected`;
-  $('streak').textContent = state.streak > 0 ? `${state.streak}d streak` : '';
+  const now = state.summary.wpm;
+  $('speed').textContent = now == null ? '' : `${Math.round(now)} wpm`;
+  $('speed').dataset.tip = 'Your real speed: the median of your last 10 lessons';
   $('keyboard').hidden = !state.show_keyboard;
   if (kb && kb.el.dataset.layout !== state.layout) kb.render(state.layout);
 }
 
-function markMode(mode) {
+// Highlights the mode of the lesson on screen (none on insights or settings).
+function markMode() {
+  const lesson = app.view === 'typing' || app.view === 'result';
   for (const b of document.querySelectorAll('#modes [data-mode]')) {
-    b.classList.toggle('on', b.dataset.mode === mode);
+    b.setAttribute('aria-current', String(lesson && b.dataset.mode === app.mode && app.plan?.mode === app.mode));
   }
 }
 
@@ -110,45 +121,41 @@ function startPlan(plan) {
   app.typing = new TypingState(plan.prompt, plan.input_mode === 'Strict');
   app.log = [];
   show('typing');
-  markMode(plan.mode === 'Drill' ? null : plan.mode);
   renderIntent(plan);
-  $('hint').textContent = plan.replaced.length
-    ? `typed as ASCII: ${plan.replaced.map(([a, b]) => `${a} → ${b}`).join('  ')}`
-    : '';
-  const timed = plan.time_limit_secs != null;
-  $('live').hidden = !(timed || app.state.show_live_stats);
-  $('live-timer').textContent = timed ? String(plan.time_limit_secs) : '';
+  setHint(plan.replaced.length ? `Typed as plain characters: ${plan.replaced.map(([a, b]) => `${a} as ${b}`).join(', ')}` : '');
+  app.timed = plan.time_limit_secs != null;
+  $('live-timer').textContent = app.timed ? `${plan.time_limit_secs}s` : '';
   $('live-wpm').textContent = '';
   $('live-acc').textContent = '';
-  view.render(app.typing);
+  view.render(app.typing, { breaks: plan.breaks, code: plan.domain === 'Code', timed: app.timed });
+  drawProgress();
   kb.cue(app.typing.expected());
 }
 
-// The lesson's purpose: focus items as key chips (punctuation is unreadable inside a
-// sentence), grouped by why they were chosen. Falls back to the server's sentence.
-const KIND_LABEL = { New: 'new', Review: 'review', Bottleneck: 'slowest', Recent: 'drill' };
+function setHint(text) {
+  if ($('hint').textContent !== text) $('hint').textContent = text;
+}
+
+function drawProgress() {
+  const t = app.typing;
+  // A timed test has its countdown instead.
+  $('progress').style.setProperty('--done', app.timed ? 0 : t.wordIdx / Math.max(1, t.words.length));
+}
+
+// Why this text: the items it was chosen for, grouped by reason.
+const REASON = { New: 'new', Review: 'due for review', Bottleneck: 'your slowest', Unproven: 'practising', Recent: 'drilling' };
+// "Your slowest" needs evidence: with no measured cost yet, the key is only being tried out.
+const reasonOf = (f) => (f.kind === 'Bottleneck' && f.wpm_cost < 0.02 ? 'Unproven' : f.kind);
 function renderIntent(plan) {
-  const box = $('intent');
-  if (!plan.focus.length) {
-    box.textContent = plan.intent;
-    return;
-  }
-  const parts = [];
-  for (const kind of ['New', 'Review', 'Bottleneck', 'Recent']) {
-    const items = plan.focus.filter((f) => f.kind === kind);
-    if (!items.length) continue;
-    const g = document.createElement('span');
-    g.className = 'intent-group';
-    g.append(`${KIND_LABEL[kind]} `);
-    for (const f of items) {
-      const k = document.createElement('kbd');
-      k.textContent = itemLabel(f.item);
-      if (f.wpm_cost > 0.05) k.title = `worth ${f.wpm_cost.toFixed(2)} wpm`;
-      g.appendChild(k);
-    }
-    parts.push(g);
-  }
-  box.replaceChildren(...parts);
+  const groups = Object.entries(REASON)
+    .map(([kind, name]) => [name, plan.focus.filter((f) => reasonOf(f) === kind)])
+    .filter(([, items]) => items.length)
+    .map(([name, items]) => h('span', { class: 'group' }, name, ...items.map((f) => {
+      const often = f.lift >= 1.5 ? `, ${f.lift < 10 ? f.lift.toFixed(1) : Math.round(f.lift)} times as often as usual` : '';
+      return keycap(f.item, `${itemName(f.item)}\n${f.hits} in this text${often}`);
+    })));
+  // Plain text for tests and your own text, where nothing is targeted.
+  $('intent').replaceChildren(...(groups.length ? groups : [plan.intent]));
 }
 
 function restart() {
@@ -174,7 +181,7 @@ function startTimer() {
   app.timer = setInterval(() => {
     const elapsed = (performance.now() - first) / 1000;
     if (limit != null) {
-      $('live-timer').textContent = String(Math.max(0, Math.ceil(limit - elapsed)));
+      $('live-timer').textContent = `${Math.max(0, Math.ceil(limit - elapsed))}s`;
       if (elapsed >= limit) finish();
     }
     if (app.state.show_live_stats && elapsed > 0.5) {
@@ -198,7 +205,7 @@ async function finish() {
     const res = await api.complete(app.plan.id, app.log);
     app.outcome = res.outcome;
     applyState(res.state);
-    renderResult(res.outcome, { lastMode: app.plan.mode.toLowerCase() });
+    renderResult($('view-result'), res, app.plan);
     show('result');
   } catch (e) {
     showError(e);
@@ -215,6 +222,8 @@ function onTypingKey(e) {
   let input = null;
   if (e.key === 'Backspace') input = e.ctrlKey || e.altKey ? '\u0017' : '\b';
   else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) input = e.key;
+  // At the end of a code line your hand reaches for Enter: count it as the space.
+  else if (e.key === 'Enter' && app.typing.expected() === ' ' && app.plan.breaks.includes(app.typing.wordIdx)) input = ' ';
   if (input == null) return false;
   e.preventDefault();
   const t = app.typing;
@@ -226,6 +235,8 @@ function onTypingKey(e) {
   app.log.push([Math.round(e.timeStamp * 10) / 10, input]);
   const changed = t.apply(input);
   view.update(changed);
+  drawProgress();
+  setHint(e.getModifierState('CapsLock') ? 'Caps Lock is on' : '');
   if (t.started && !app.timer) {
     startTimer();
     document.body.classList.add('focus');
@@ -255,7 +266,13 @@ function onKeyUp(e) {
 function onKey(e) {
   if (isOpen()) return; // the palette handles its own keys
   const inField = e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement;
-  if ((e.ctrlKey && e.key.toLowerCase() === 'k') || (e.key === 'Escape' && !inField)) {
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    if (app.view === 'typing' || app.view === 'result') openCommands();
+    else back();
+    return;
+  }
+  if (e.ctrlKey && e.key.toLowerCase() === 'k') {
     e.preventDefault();
     openCommands();
     return;
@@ -305,22 +322,42 @@ function onKey(e) {
     }
     return;
   }
-  if (app.view === 'insights' && (e.key === 'Tab' || e.key === 'Enter')) {
-    e.preventDefault();
-    newLesson({ mode: app.mode });
-  }
 }
 
 // ---------------------------------------------------------------------------
 // Screens
 // ---------------------------------------------------------------------------
 
+// Leaves insights, settings or custom text. An unfinished lesson starts over (its clock
+// kept running); after a finished one, a new lesson begins.
+function back() {
+  if (app.typing && !app.typing.finished) restart();
+  else newLesson({ mode: app.mode });
+}
+
+function openSettings() {
+  stopTimer();
+  show('settings');
+  drawSettings();
+}
+
+function drawSettings() {
+  // Redrawing replaces the button you just pressed, so put the keyboard focus back.
+  const label = document.activeElement?.closest('#view-settings')
+    ? document.activeElement.getAttribute('aria-label') || document.activeElement.textContent : null;
+  renderSettings($('view-settings'), app.meta, app.state, (patch) => setting(patch));
+  if (label) {
+    [...$('view-settings').querySelectorAll('button, input')]
+      .find((b) => (b.getAttribute('aria-label') || b.textContent) === label)?.focus();
+  }
+}
+
 async function openInsights() {
   try {
     const a = await api.analytics();
     stopTimer();
     show('insights');
-    renderInsights($('insights'), a, app.meta, app.state);
+    renderInsights($('view-insights'), a, app.meta, app.state, (focus) => newLesson({ mode: 'Drill', focus }));
   } catch (e) {
     showError(e);
   }
@@ -336,10 +373,10 @@ function openCustom() {
       row.className = 'pack';
       const pct = Math.round((p.position / Math.max(1, p.length)) * 100);
       const go = document.createElement('button');
-      go.textContent = `continue "${p.name}" (${pct}%)`;
+      go.textContent = `Continue "${p.name}..." (${pct}% done)`;
       go.addEventListener('click', () => newLesson({ mode: 'Custom', pack: p.index }));
       const del = document.createElement('button');
-      del.textContent = 'delete';
+      del.textContent = 'Delete';
       del.className = 'dim';
       del.addEventListener('click', async () => {
         try {
@@ -365,10 +402,17 @@ function startCustom() {
   newLesson({ mode: 'Custom', custom_text: text });
 }
 
-async function setting(patch, relesson) {
+// Settings that change what a lesson contains or how it is scored.
+const LESSON_SETTINGS = ['scope', 'goal', 'lesson_secs', 'input_mode'];
+
+async function setting(patch) {
   try {
     applyState(await api.settings(patch));
-    if (relesson && app.view === 'typing') newLesson({ mode: app.mode });
+    if (Object.keys(patch).some((k) => LESSON_SETTINGS.includes(k))) {
+      app.typing = null; // the lesson in the background no longer fits
+      if (app.view === 'typing') newLesson({ mode: app.mode });
+    }
+    if (app.view === 'settings') drawSettings();
   } catch (e) {
     showError(e);
   }
@@ -379,34 +423,36 @@ function openCommands() {
   const cmds = [];
   const add = (group, label, run, current = false) => cmds.push({ group, label, run, current });
   const modes = [
-    ['Adaptive', 'adaptive'], ['Code', 'code'], ['Finance', 'finance'],
+    ['Adaptive', 'adaptive'], ['Prose', 'prose'], ['Code', 'code'], ['Finance', 'finance'],
     ['Timed15', 'test 15s'], ['Timed30', 'test 30s'], ['Timed60', 'test 60s'],
   ];
   for (const [m, l] of modes) add('mode', l, () => newLesson({ mode: m }), app.mode === m);
-  add('mode', 'custom text', openCustom);
+  add('mode', 'your own text', openCustom);
   if (app.outcome && app.outcome.autopsy.drill.length) {
     add('mode', `drill: ${app.outcome.autopsy.drill.map(itemLabel).join(' ')}`, () => newLesson({ mode: 'Drill', focus: app.outcome.autopsy.drill }));
   }
-  for (const [sc, l] of app.meta.scopes) add('keys', l, () => setting({ scope: sc }, true), s.scope === sc);
+  for (const [sc, l] of app.meta.scopes) add('keys', l, () => setting({ scope: sc }), s.scope === sc);
   for (const [t, l] of app.meta.themes) add('theme', l, () => setting({ theme: t }), s.theme === t);
   for (const l of app.meta.layouts) add('keyboard', l.name, () => setting({ layout: l.id }), s.layout === l.id);
   add('keyboard', s.show_keyboard ? 'hide keyboard' : 'show keyboard', () => setting({ show_keyboard: !s.show_keyboard }));
-  add('typing', s.input_mode === 'Strict' ? 'strict mode: on (turn off)' : 'strict mode: off (turn on)', () =>
-    setting({ input_mode: s.input_mode === 'Strict' ? 'Normal' : 'Strict' }, true));
-  add('typing', s.show_live_stats ? 'hide live wpm' : 'show live wpm', () => setting({ show_live_stats: !s.show_live_stats }));
+  for (const n of [30, 45, 60, 90]) add('length', `${n} seconds`, () => setting({ lesson_secs: n }), s.lesson_secs === n);
+  add('typing', s.input_mode === 'Strict' ? 'stop on mistakes: turn off' : 'stop on mistakes: turn on', () =>
+    setting({ input_mode: s.input_mode === 'Strict' ? 'Normal' : 'Strict' }));
+  add('typing', s.show_live_stats ? 'hide live speed' : 'show live speed', () => setting({ show_live_stats: !s.show_live_stats }));
   for (const snd of ['Off', 'Soft', 'Click']) add('sound', snd.toLowerCase(), () => setting({ sound: snd }), s.sound === snd);
   const goals = [
-    ['balanced 50/30/20', { prose: 0.5, code: 0.3, finance: 0.2 }],
-    ['prose only', { prose: 1, code: 0, finance: 0 }],
-    ['code heavy 30/60/10', { prose: 0.3, code: 0.6, finance: 0.1 }],
-    ['finance heavy 40/10/50', { prose: 0.4, code: 0.1, finance: 0.5 }],
+    ['50% prose, 30% code, 20% finance', { prose: 0.5, code: 0.3, finance: 0.2 }],
+    ['only prose', { prose: 1, code: 0, finance: 0 }],
+    ['mostly code', { prose: 0.3, code: 0.6, finance: 0.1 }],
+    ['mostly finance', { prose: 0.4, code: 0.1, finance: 0.5 }],
   ];
   for (const [l, g] of goals) {
     const cur = Math.abs(s.goal.prose - g.prose) < 0.01 && Math.abs(s.goal.code - g.code) < 0.01;
-    add('goal', l, () => setting({ goal: g }, true), cur);
+    add('text mix', l, () => setting({ goal: g }), cur);
   }
-  add('view', 'insights', openInsights);
-  add('view', 'export history (CSV)', () => { window.location.href = '/api/export.csv'; });
+  add('open', 'insights', openInsights);
+  add('open', 'settings', openSettings);
+  add('open', 'export history (CSV)', () => { window.location.href = '/api/export.csv'; });
   openPalette(cmds, () => {});
 }
 
@@ -426,12 +472,20 @@ async function init() {
     // Web fonts change letter widths: measure again once they are ready.
     document.fonts.ready.then(() => view.remeasure());
     initPalette();
+    initTooltip();
     window.addEventListener('keydown', onKey);
     window.addEventListener('keyup', onKeyUp);
     // If the window loses focus mid-chord we never see Tab's keyup; disarm so
     // the next unrelated Tab release doesn't act on a stale chord.
-    window.addEventListener('blur', () => { tabChord = null; });
-    document.body.addEventListener('mousemove', () => document.body.classList.remove('focus'));
+    window.addEventListener('blur', () => {
+      tabChord = null;
+      document.body.classList.add('away'); // shows "Click to keep typing"
+    });
+    window.addEventListener('focus', () => document.body.classList.remove('away'));
+    // Real movement only: Chrome also fires this event when the page moves under the mouse.
+    document.body.addEventListener('mousemove', (e) => {
+      if (e.movementX || e.movementY) document.body.classList.remove('focus');
+    });
     $('banner').addEventListener('click', () => { $('banner').hidden = true; });
     document.addEventListener('click', (e) => {
       const b = e.target.closest('button');
@@ -442,10 +496,12 @@ async function init() {
       else if (a === 'drill' && app.outcome) newLesson({ mode: 'Drill', focus: app.outcome.autopsy.drill });
       else if (a === 'retry') retry();
       else if (a === 'insights') openInsights();
-      else if (a === 'palette') openCommands();
+      else if (a === 'settings') openSettings();
+      else if (a === 'back') back();
       else if (a === 'custom') openCustom();
       else if (a === 'custom-start') startCustom();
-      b.blur(); // keep Space/Enter for typing, not for re-clicking the button
+      // Keep Space and Enter for typing instead of re-clicking the button.
+      if (app.view === 'typing' || app.view === 'result') b.blur();
     });
     await newLesson({ mode: 'Adaptive' });
   } catch (e) {
