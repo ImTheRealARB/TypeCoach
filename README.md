@@ -19,7 +19,7 @@ Some motions are slow for everyone (a pinky reach, a shifted symbol). Others are
 
 ## Installation
 
-**Prebuilt binaries** for Windows, macOS (Apple Silicon and Intel) and Linux are on the [releases page](https://github.com/ImTheRealARB/TypeCoach/releases/latest). Unpack the archive and put `typecoach` on your `PATH`.
+**Prebuilt binaries** for Windows, macOS (Apple Silicon and Intel) and Linux are on the [releases page](https://github.com/ImTheRealARB/TypeCoach/releases/latest). Unpack the archive and put `typecoach` on your `PATH`. The current download, v0.1.0, predates the version described below; build from source for the newest one.
 
 > [!NOTE]
 > macOS blocks unsigned downloads. Clear the quarantine flag once with `xattr -d com.apple.quarantine ./typecoach`.
