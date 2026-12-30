@@ -542,6 +542,16 @@ fn asset(s: &WebState, path: &str) -> Result<Reply, (u16, String)> {
         }
         None => body.to_string(),
     };
+    // Put your theme into the page itself. If the script set it after asking for the state,
+    // every start would flash the default theme first.
+    let body = if path == "/" {
+        // Serialized as the variant name ("NordFrost"), which is what styles.css matches.
+        let theme = serde_json::to_value(s.profile.theme).map_err(|e| (500, format!("theme: {}", e)))?;
+        let theme = theme.as_str().ok_or_else(|| (500, "theme is not a name".to_string()))?;
+        body.replacen("data-theme=\"SerikaDark\"", &format!("data-theme=\"{}\"", theme), 1)
+    } else {
+        body
+    };
     Ok(Reply { code: 200, ctype, body })
 }
 
@@ -583,7 +593,7 @@ mod tests {
         let port = server.server_addr().to_ip().unwrap().port();
         let mut state = WebState {
             dir: dir.clone(),
-            profile: storage::new_profile(),
+            profile: UserProfile { theme: ThemeName::NordFrost, ..storage::new_profile() },
             sessions: Vec::new(),
             pending: HashMap::new(),
             pending_order: Vec::new(),
@@ -598,7 +608,9 @@ mod tests {
                 handle(req, &mut state);
             }
         });
-        assert_eq!(call(port, "GET", "/", "").0, 200);
+        // The page arrives with the saved theme already in it (set below to one that is not the default).
+        let (code, page) = call(port, "GET", "/", "");
+        assert!(code == 200 && page.contains("data-theme=\"NordFrost\""), "{code}");
         assert_eq!(call(port, "GET", "/js/main.js", "").0, 200);
         assert_eq!(call(port, "GET", "/api/meta", "").0, 200);
         let (code, plan) = call(port, "POST", "/api/lesson", "{\"mode\":\"Adaptive\"}");

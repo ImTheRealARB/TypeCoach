@@ -72,9 +72,9 @@ function show(name) {
 function drawFooter() {
   const ctx = app.view === 'typing' || app.view === 'result' ? app.view : 'screen';
   const seen = new Set();
-  // The result screen lists two ways to repeat a text; one is enough for the footer.
+  // The result screen's buttons already show their own keys, so the footer skips those.
   const items = app.meta.shortcuts
-    .filter((s) => s.context === ctx || s.context === 'global')
+    .filter((s) => s.context === 'global' || (s.context === ctx && ctx !== 'result'))
     .filter((s) => !seen.has(s.description) && seen.add(s.description));
   $('foot').replaceChildren(...items.map((s) => h('span', {}, h('kbd', {}, s.keys), ` ${s.description}`)));
 }
@@ -95,6 +95,7 @@ function markMode() {
   for (const b of document.querySelectorAll('#modes [data-mode]')) {
     b.setAttribute('aria-current', String(lesson && b.dataset.mode === app.mode && app.plan?.mode === app.mode));
   }
+  if (lesson && app.plan?.mode === 'Custom') document.querySelector('[data-view="custom"]').setAttribute('aria-current', 'true');
 }
 
 // ---------------------------------------------------------------------------
@@ -106,13 +107,21 @@ async function newLesson(req) {
   app.busy = true;
   try {
     const plan = await api.lesson(req);
-    if (plan.mode !== 'Drill') app.mode = plan.mode;
+    // "Next lesson" repeats the last mode. A drill or your own text is a detour from it.
+    if (!['Drill', 'Custom'].includes(plan.mode)) app.mode = plan.mode;
+    app.pack = plan.pack ? plan.pack[0] : null; // a long text you are part-way through
     startPlan(plan);
   } catch (e) {
     showError(e);
   } finally {
     app.busy = false;
   }
+}
+
+// What Space, Enter and Tab+Enter ask for: the next passage of your own long text while
+// you are in one, otherwise another lesson in the last mode.
+function nextLesson() {
+  newLesson(app.pack == null ? { mode: app.mode } : { mode: 'Custom', pack: app.pack });
 }
 
 function startPlan(plan) {
@@ -132,14 +141,22 @@ function startPlan(plan) {
   kb.cue(app.typing.expected());
 }
 
+// Writes text only when it changed: every write makes the browser lay the line out again.
+function setText(id, text) {
+  if ($(id).textContent !== text) $(id).textContent = text;
+}
+
 function setHint(text) {
-  if ($('hint').textContent !== text) $('hint').textContent = text;
+  setText('hint', text);
 }
 
 function drawProgress() {
   const t = app.typing;
   // A timed test has its countdown instead.
-  $('progress').style.setProperty('--done', app.timed ? 0 : t.wordIdx / Math.max(1, t.words.length));
+  const done = app.timed ? 0 : t.wordIdx / Math.max(1, t.words.length);
+  if (done === app.done) return; // the bar moves per word, not per key
+  app.done = done;
+  $('progress').firstElementChild.style.transform = `scaleX(${done})`;
 }
 
 // Why this text: the items it was chosen for, grouped by reason.
@@ -181,13 +198,13 @@ function startTimer() {
   app.timer = setInterval(() => {
     const elapsed = (performance.now() - first) / 1000;
     if (limit != null) {
-      $('live-timer').textContent = `${Math.max(0, Math.ceil(limit - elapsed))}s`;
+      setText('live-timer', `${Math.max(0, Math.ceil(limit - elapsed))}s`);
       if (elapsed >= limit) finish();
     }
     if (app.state.show_live_stats && elapsed > 0.5) {
       const t = app.typing;
-      $('live-wpm').textContent = `${Math.round(t.correctKeystrokes / 5 / (elapsed / 60))} wpm`;
-      $('live-acc').textContent = t.keystrokes ? `${Math.floor((t.correctKeystrokes / t.keystrokes) * 100)}%` : '';
+      setText('live-wpm', `${Math.round(t.correctKeystrokes / 5 / (elapsed / 60))} wpm`);
+      setText('live-acc', t.keystrokes ? `${Math.floor((t.correctKeystrokes / t.keystrokes) * 100)}%` : '');
     }
   }, 200);
 }
@@ -302,7 +319,7 @@ function onKey(e) {
     if (e.key === 'Enter' && tabChord) {
       e.preventDefault();
       tabChord.used = true; // so the Tab release doesn't also restart
-      newLesson({ mode: app.mode });
+      nextLesson();
       return;
     }
   }
@@ -314,7 +331,7 @@ function onKey(e) {
     const k = e.key.toLowerCase();
     if (k === ' ' || k === 'enter') {
       e.preventDefault();
-      newLesson({ mode: app.mode });
+      nextLesson();
     } else if (k === 'd' && app.outcome && app.outcome.autopsy.drill.length) {
       newLesson({ mode: 'Drill', focus: app.outcome.autopsy.drill });
     } else if (k === 'r') {
@@ -367,27 +384,25 @@ function openCustom() {
   stopTimer();
   show('custom');
   const packs = $('packs');
+  const remove = async (index) => {
+    try {
+      applyState(await api.deletePack(index));
+      app.pack = null; // pack numbers shift after a delete, so stop pointing at one
+      openCustom();
+    } catch (err) {
+      showError(err);
+    }
+  };
   packs.replaceChildren(
+    ...(app.state.packs.length ? [h('h2', {}, 'Saved texts')] : []),
     ...app.state.packs.map((p) => {
-      const row = document.createElement('div');
-      row.className = 'pack';
       const pct = Math.round((p.position / Math.max(1, p.length)) * 100);
-      const go = document.createElement('button');
-      go.textContent = `Continue "${p.name}..." (${pct}% done)`;
-      go.addEventListener('click', () => newLesson({ mode: 'Custom', pack: p.index }));
-      const del = document.createElement('button');
-      del.textContent = 'Delete';
-      del.className = 'dim';
-      del.addEventListener('click', async () => {
-        try {
-          applyState(await api.deletePack(p.index));
-          openCustom();
-        } catch (err) {
-          showError(err);
-        }
-      });
-      row.append(go, del);
-      return row;
+      return h('div', { class: 'pack' },
+        h('span', { class: 'name' }, `${p.name}...`),
+        h('div', { class: 'track' }, h('div', { style: { width: `${pct}%` } })),
+        h('span', { class: 'num' }, `${pct}%`),
+        h('button', { class: 'small', 'aria-label': `Continue ${p.name}`, onclick: () => newLesson({ mode: 'Custom', pack: p.index }) }, 'Continue'),
+        h('button', { class: 'small quiet', 'aria-label': `Delete ${p.name}`, onclick: () => remove(p.index) }, 'Delete'));
     }),
   );
   $('custom-text').focus();
@@ -414,6 +429,7 @@ async function setting(patch) {
     }
     if (app.view === 'settings') drawSettings();
   } catch (e) {
+    applyState(app.state); // not saved, so show what is (a previewed theme goes back)
     showError(e);
   }
 }
@@ -421,7 +437,15 @@ async function setting(patch) {
 function openCommands() {
   const s = app.state;
   const cmds = [];
-  const add = (group, label, run, current = false) => cmds.push({ group, label, run, current });
+  const add = (group, label, run, current = false, more = {}) => cmds.push({ group, label, run, current, ...more });
+  if (app.plan) {
+    // The server hands a finished text out again; an unfinished one is still here.
+    const again = app.typing && !app.typing.finished ? restart : retry;
+    add('lesson', 'new lesson', nextLesson, false, { keys: 'Tab+Enter' });
+    add('lesson', 'same text again', again, false, { keys: 'Tab' });
+  }
+  add('open', 'insights', openInsights, false, { keys: 'Ctrl+I' });
+  add('open', 'settings', openSettings);
   const modes = [
     ['Adaptive', 'adaptive'], ['Prose', 'prose'], ['Code', 'code'], ['Finance', 'finance'],
     ['Timed15', 'test 15s'], ['Timed30', 'test 30s'], ['Timed60', 'test 60s'],
@@ -432,7 +456,10 @@ function openCommands() {
     add('mode', `drill: ${app.outcome.autopsy.drill.map(itemLabel).join(' ')}`, () => newLesson({ mode: 'Drill', focus: app.outcome.autopsy.drill }));
   }
   for (const [sc, l] of app.meta.scopes) add('keys', l, () => setting({ scope: sc }), s.scope === sc);
-  for (const [t, l] of app.meta.themes) add('theme', l, () => setting({ theme: t }), s.theme === t);
+  for (const [t, l] of app.meta.themes) {
+    // Moving through the themes shows each one on the page behind; Esc puts yours back.
+    add('theme', l, () => setting({ theme: t }), s.theme === t, { preview: () => { document.documentElement.dataset.theme = t; } });
+  }
   for (const l of app.meta.layouts) add('keyboard', l.name, () => setting({ layout: l.id }), s.layout === l.id);
   add('keyboard', s.show_keyboard ? 'hide keyboard' : 'show keyboard', () => setting({ show_keyboard: !s.show_keyboard }));
   for (const n of [30, 45, 60, 90]) add('length', `${n} seconds`, () => setting({ lesson_secs: n }), s.lesson_secs === n);
@@ -450,10 +477,9 @@ function openCommands() {
     const cur = Math.abs(s.goal.prose - g.prose) < 0.01 && Math.abs(s.goal.code - g.code) < 0.01;
     add('text mix', l, () => setting({ goal: g }), cur);
   }
-  add('open', 'insights', openInsights);
-  add('open', 'settings', openSettings);
   add('open', 'export history (CSV)', () => { window.location.href = '/api/export.csv'; });
-  openPalette(cmds, () => {});
+  const unpreview = () => { document.documentElement.dataset.theme = app.state.theme; };
+  openPalette(cmds, unpreview);
 }
 
 // ---------------------------------------------------------------------------
@@ -492,7 +518,8 @@ async function init() {
       if (!b) return;
       if (b.dataset.mode) newLesson({ mode: b.dataset.mode });
       const a = b.dataset.action;
-      if (a === 'home' || a === 'next') newLesson({ mode: app.mode });
+      if (a === 'home') newLesson({ mode: app.mode });
+      else if (a === 'next') nextLesson();
       else if (a === 'drill' && app.outcome) newLesson({ mode: 'Drill', focus: app.outcome.autopsy.drill });
       else if (a === 'retry') retry();
       else if (a === 'insights') openInsights();

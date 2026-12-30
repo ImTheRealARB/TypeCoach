@@ -29,7 +29,7 @@ function paceChart(chart, average) {
       tip: `${i + 1}s: ${Math.round(v)} wpm${errors ? `\n${plural(errors, 'wrong key')}` : ''}`,
     };
   });
-  return timeline(points, { height: 130, dots: false, minSpan: 60, label: 'Typing pace over the lesson', reference: { value: average, label: 'average' } });
+  return timeline(points, { height: 134, dots: false, minSpan: 60, seconds: true, label: 'Typing pace over the lesson', reference: { value: average, label: 'average' } });
 }
 
 // The lesson text again, tinted where you hesitated and marked where you slipped.
@@ -62,8 +62,11 @@ function mistakes(a) {
   if (e.corrected) parts.push(`You fixed ${plural(e.corrected, 'typo')} on the way`);
   if (left.length) parts.push(`${e.corrected ? 'left' : 'You left'} ${left.join(', ')}`);
   const box = h('div', {}, h('p', {}, `${parts.join(' and ')}.`));
-  if (a.missed.length) {
-    box.append(h('p', { class: 'row' }, 'Missed ', ...a.missed.map((m) => keycap(m.item, `missed ${plural(m.count, 'time')}`))));
+  // "x for n" already says that n was missed, so only name the keys that line leaves out.
+  const said = new Set(a.confusions.slice(0, 3).map(([pair]) => pair.split('>')[0]));
+  const missed = a.missed.filter((m) => !said.has(m.item));
+  if (missed.length) {
+    box.append(h('p', { class: 'row' }, 'Missed ', ...missed.map((m) => keycap(m.item, `missed ${plural(m.count, 'time')}`))));
   }
   if (a.confusions.length) {
     box.append(h('p', { class: 'row' }, 'Typed ', ...a.confusions.slice(0, 3).flatMap(([pair], i) => {
@@ -75,7 +78,7 @@ function mistakes(a) {
 }
 
 function slowest(items) {
-  if (!items.length) return h('p', { class: 'quiet' }, 'Nothing was much slower than your par.');
+  if (!items.length) return h('p', { class: 'quiet' }, 'No move was much slower than your usual pace.');
   const max = Math.max(...items.map((s) => s.pct_slower));
   return h('ul', { class: 'bars' }, items.map((s) => h('li', { 'data-tip': `${itemName(s.item)}: ${Math.round(s.ms)} ms, ${plural(s.count, 'time')}` },
     h('kbd', { class: 'item' }, itemLabel(s.item)),
@@ -98,10 +101,12 @@ export function renderResult(root, res, plan) {
   if (out.update.unlocked) news.push(['New key to work on: ', h('kbd', { class: 'item' }, out.update.unlocked)]);
 
   const drill = a.drill.length > 0;
+  // The number and its unit sit on one line; the comparison goes under both.
+  const big = (value, unit, compare, cls = '') => h('div', { class: `big ${cls}` }, h('p', {}, h('strong', {}, value), ' ', unit), compare);
   root.replaceChildren(
     h('div', { class: 'score' },
-      h('div', { class: 'big' }, h('strong', {}, String(Math.round(m.net_wpm))), h('span', {}, 'wpm'), versus(m.net_wpm, usualWpm, '', 0)),
-      h('div', { class: 'big' }, h('strong', {}, `${Math.floor(m.accuracy_pct)}%`), h('span', {}, 'accuracy'), versus(m.accuracy_pct, usualAcc, '', 0)),
+      big(String(Math.round(m.net_wpm)), 'wpm', versus(m.net_wpm, usualWpm, '', 0)),
+      big(`${Math.floor(m.accuracy_pct)}%`, 'accuracy', versus(m.accuracy_pct, usualAcc, '', 0), 'second'),
       h('dl', { class: 'facts' },
         h('div', { 'data-tip': 'All keys, mistakes included' }, h('dt', {}, 'raw'), h('dd', {}, String(Math.round(m.raw_wpm)))),
         h('div', { 'data-tip': 'Your fastest single word' }, h('dt', {}, 'best word'), h('dd', {}, String(Math.round(m.burst_wpm)))),
@@ -115,7 +120,7 @@ export function renderResult(root, res, plan) {
       h('section', {}, h('h2', {}, 'Slowest moves'), slowest(a.slowest))),
     h('div', { class: 'actions' },
       h('button', { class: 'primary', 'data-action': 'next' }, 'Next lesson ', h('kbd', {}, 'Space')),
-      drill && h('button', { 'data-action': 'drill' }, 'Drill ', ...a.drill.map((i) => h('kbd', { class: 'item' }, itemLabel(i))), ' for 20s ', h('kbd', {}, 'D')),
-      h('button', { 'data-action': 'retry' }, 'Same text again ', h('kbd', {}, 'R'))),
+      drill && h('button', { 'data-action': 'drill' }, 'Drill ', ...a.drill.map((i) => h('kbd', { class: 'item' }, itemLabel(i))), h('span', { class: 'extra-words' }, 'for 20s'), h('kbd', {}, 'D')),
+      h('button', { 'data-action': 'retry' }, 'Same text again ', h('kbd', {}, 'Tab'))),
   );
 }

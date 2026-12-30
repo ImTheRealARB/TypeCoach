@@ -31,6 +31,7 @@
   --sans: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
   color-scheme: dark;
   scrollbar-gutter: stable; /* pages with and without a scrollbar line up */
+  --small: 0.85rem; /* every secondary line of text; one size, not five nearly equal ones */
 }
 
 /* No ligatures: coding fonts draw => and -- as one symbol, but you type two keys. */
@@ -79,21 +80,23 @@ kbd {
 kbd.item { font-size: 0.95em; color: var(--text); }
 
 h2 { margin: 0; font-size: 1.05rem; font-weight: 600; }
-h3 { margin: 0.8rem 0 0; font-size: 0.85rem; font-weight: 400; color: var(--muted); }
+h3 { margin: 0.8rem 0 0; font-size: var(--small); font-weight: 400; color: var(--muted); }
 p { margin: 0; }
 .quiet, .note { color: var(--muted); }
-.note { font-size: 0.88rem; margin-top: 0.15rem; max-width: 60ch; }
+.note { font-size: var(--small); margin-top: 0.15rem; max-width: 60ch; }
 .num, dd, strong { font-variant-numeric: tabular-nums; }
 
 /* ---------------- header and footer ---------------- */
 header { display: flex; align-items: center; gap: 1.4rem; }
+h1 { margin: 0; font-size: inherit; line-height: 1; }
 .brand { font: 600 1.35rem var(--mono); color: var(--text); padding-left: 0; letter-spacing: -0.02em; }
 .brand span { color: var(--main); }
 #modes { display: flex; align-items: center; flex-wrap: wrap; }
 #modes .sep { width: 1px; height: 1rem; background: var(--line); margin: 0 0.45rem; }
-#status { margin-left: auto; display: flex; align-items: center; gap: 0.2rem; }
+/* The negative margin cancels the last button's padding, so its text ends at the page edge. */
+#status { margin: 0 -0.65rem 0 auto; display: flex; align-items: center; gap: 0.2rem; }
 #speed { color: var(--text); font-variant-numeric: tabular-nums; margin-right: 0.6rem; white-space: nowrap; }
-footer { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.3rem 1.3rem; color: var(--muted); font-size: 0.82rem; }
+footer { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.3rem 1.3rem; color: var(--muted); font-size: var(--small); }
 
 /* Everything but the text fades while you type, and returns when the mouse moves. */
 header, footer, #intent { transition: opacity 0.25s; }
@@ -103,6 +106,9 @@ body.focus header, body.focus footer, body.focus #intent { opacity: 0; }
 
 main { flex: 1; display: flex; flex-direction: column; }
 body[data-view="typing"] main { justify-content: center; }
+/* Screens you read fade in; the typing screen appears at once, because you start typing at once. */
+.view:not(#view-typing) { animation: appear 0.14s ease-out; }
+@keyframes appear { from { opacity: 0; } }
 
 /* ---------------- typing ---------------- */
 #lesson-bar { display: flex; justify-content: space-between; align-items: flex-end; gap: 1rem; min-height: 2.2rem; margin-bottom: 0.7rem; color: var(--muted); }
@@ -111,9 +117,15 @@ body[data-view="typing"] main { justify-content: center; }
 #live { display: flex; align-items: baseline; gap: 1rem; font-variant-numeric: tabular-nums; }
 #live-timer { color: var(--main); font-size: 1.5rem; line-height: 1; }
 
+/* Clipped to hide rows that scrolled away. The side margins leave room for the caret before
+   the first letter and the return sign after the last one. contain: nothing in here can move
+   anything outside, so the browser skips the rest of the page when a letter changes. */
 #text-wrap {
   position: relative;
   overflow: hidden;
+  contain: layout paint;
+  margin: 0 -1.5rem 0 -4px;
+  padding: 0 1.5rem 0 4px;
   font: 1.7rem/1.75 var(--mono);
   height: 5.25em;
 }
@@ -122,7 +134,7 @@ body[data-view="typing"] main { justify-content: center; }
 .word { display: inline-block; margin-right: 0.6em; white-space: nowrap; }
 /* A zero-height item as wide as the row: whatever follows starts on the next row. */
 .br { flex-basis: 100%; height: 0; }
-.word.row-end::after { content: "\21B5"; position: absolute; margin-left: 0.5em; color: var(--line); }
+.word.row-end::after { content: "\21B5"; position: absolute; margin-left: 0.3em; color: var(--muted); opacity: 0.45; }
 .word.wrong { text-decoration: underline 2px var(--err); text-underline-offset: 0.3em; }
 .l { color: var(--muted); }
 .l.ok { color: var(--text); }
@@ -130,8 +142,9 @@ body[data-view="typing"] main { justify-content: center; }
 .l.extra { color: var(--err); opacity: 0.6; }
 #caret {
   position: absolute;
-  inset: 0 auto auto -1px;
+  inset: 0 auto auto 2px; /* just left of the letter, inside the 4px side margin */
   width: 2.5px;
+  will-change: transform; /* its own layer: moving it repaints no text */
   background: var(--main);
   border-radius: 2px;
   transition: transform 0.07s linear;
@@ -144,8 +157,8 @@ body[data-view="typing"] main { justify-content: center; }
 body.away #resume { display: block; }
 body.away #text, body.away #caret { opacity: 0.25; }
 
-#progress { height: 3px; margin-top: 0.9rem; border-radius: 2px; background: var(--panel); overflow: hidden; }
-#progress div { height: 100%; background: var(--main); transform: scaleX(var(--done, 0)); transform-origin: left; transition: transform 0.2s ease-out; }
+#progress { height: 3px; margin-top: 1.1rem; border-radius: 2px; background: var(--panel); overflow: hidden; }
+#progress div { height: 100%; background: var(--main); transform: scaleX(0); transform-origin: left; transition: transform 0.2s ease-out; }
 #hint { min-height: 1.5em; margin-top: 0.6rem; color: var(--main); }
 
 /* ---------------- keyboard ---------------- */
@@ -163,40 +176,50 @@ body.away #text, body.away #caret { opacity: 0.25; }
   display: flex;
   align-items: center;
   justify-content: center;
+  contain: strict; /* fixed size: a colour change here concerns nothing else */
 }
 .cap small { position: absolute; top: 2px; left: 5px; font-size: 0.62rem; }
 .cap.gap { visibility: hidden; }
-.cap.mod { font-size: 0.66rem; color: color-mix(in oklab, var(--muted) 70%, var(--panel)); }
+.cap.mod { font-size: 0.66rem; }
 /* Home keys, as on a real keyboard. */
 .cap[data-id="f"]::after, .cap[data-id="j"]::after { content: ""; position: absolute; bottom: 5px; width: 9px; height: 2px; border-radius: 1px; background: currentColor; }
-.cap.next { background: var(--main); color: var(--bg); font-weight: 600; }
+/* Colours only: this moves on every key you type, and a bolder letter would mean a new layout. */
+.cap.next { background: var(--main); color: var(--bg); }
 .cap.heat { background: color-mix(in oklab, var(--err) calc(var(--heat) * 55%), var(--panel)); color: var(--text); }
 
 /* ---------------- shared pieces ---------------- */
 .view > section, .view > .cols { padding: 1.5rem 0; border-top: 1px solid var(--line); }
 #view-settings > section:first-child { border-top: 0; }
 .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(24rem, 100%), 1fr)); gap: 1.5rem 3.5rem; align-items: start; }
-.score { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 1.2rem 3.2rem; padding: 1.6rem 0 1.4rem; }
-.big { display: grid; grid-template-columns: auto auto; justify-content: start; align-items: baseline; column-gap: 0.5rem; }
-.big strong { font: 600 3.6rem/1 var(--mono); letter-spacing: -0.04em; color: var(--main); }
-.big > span { color: var(--muted); }
-.versus { grid-column: 1 / -1; margin-top: 0.4rem; font-size: 0.9rem; }
+.score { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 1.2rem 3.2rem; padding: 1.2rem 0 1.4rem; }
+/* Speed is the headline. Accuracy is as big but in the text colour, so there is one first read. */
+.big { color: var(--muted); }
+.big strong { font: 600 3.6rem/1 var(--mono); letter-spacing: -0.04em; margin-right: 0.25rem; color: var(--main); }
+.big.second strong { color: var(--text); }
+.versus { display: block; margin-top: 0.4rem; font-size: var(--small); }
 .versus.up { color: var(--text); }
 .versus.up::before { content: "▲ "; color: var(--main); font-size: 0.75em; }
 .versus.down::before { content: "▼ "; font-size: 0.75em; }
 .facts { display: flex; flex-wrap: wrap; gap: 0.6rem 1.8rem; margin: 0 0 0 auto; }
-.facts dt { font-size: 0.85rem; color: var(--muted); }
+.facts dt { font-size: var(--small); color: var(--muted); }
 .facts dd { margin: 0; font-size: 1.15rem; }
 .news { color: var(--main); margin-bottom: 0.8rem; }
 
 .actions { display: flex; flex-wrap: wrap; gap: 0.6rem; }
 .actions button, button.small { background: var(--panel); color: var(--text); }
-.actions button { padding: 0.55rem 1rem; }
+.actions button { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.55rem 1rem; }
 .actions kbd { background: var(--bg); }
 button.primary { background: var(--main); color: var(--bg); font-weight: 600; }
 button.primary kbd { background: color-mix(in oklab, var(--bg) 18%, transparent); color: inherit; }
-.actions button:hover, button.small:hover { filter: brightness(1.12); }
-button.small { padding: 0.15rem 0.6rem; font-size: 0.85rem; }
+.actions button:hover, button.small:hover { background: var(--line); }
+.actions button.primary:hover { background: color-mix(in oklab, var(--main) 88%, var(--text)); }
+button.small { padding: 0.2rem 0.65rem; font-size: var(--small); }
+button.small.quiet { background: none; color: var(--muted); }
+tr:hover button.small.quiet, button.small.quiet:hover, button.small.quiet:focus-visible { background: var(--panel); color: var(--text); }
+button:active { transform: translateY(1px); }
+
+/* A section's title, with the controls that act on all of it on the same row. */
+.head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1.5rem; min-height: 1.9rem; }
 
 .seg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 3px; border-radius: 9px; background: var(--panel); }
 .seg button { padding: 0.25rem 0.75rem; }
@@ -208,7 +231,8 @@ button.small { padding: 0.15rem 0.6rem; font-size: 0.85rem; }
 .chart { width: 100%; }
 .chart svg { display: block; touch-action: pan-y; }
 .grid { stroke: var(--line); stroke-width: 1; opacity: 0.55; }
-.tick { fill: var(--muted); font: 11px var(--sans); }
+.tick { fill: var(--muted); font: 12px var(--sans); }
+.end { fill: var(--main); font: 600 14px var(--sans); }
 .line { fill: none; stroke: var(--main); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .dot { fill: var(--muted); opacity: 0.55; }
 .bad { fill: var(--err); stroke: var(--bg); stroke-width: 2; }
@@ -225,41 +249,47 @@ button.small { padding: 0.15rem 0.6rem; font-size: 0.85rem; }
   border-radius: 7px;
   background: var(--text);
   color: var(--bg);
-  font-size: 0.85rem;
+  font-size: var(--small);
   line-height: 1.4;
   white-space: pre-line;
   pointer-events: none;
 }
 
 /* ---------------- result ---------------- */
-.replay { font: 1.1rem/2 var(--mono); padding: 1.2rem 0; border-top: 1px solid var(--line); }
-.rw { padding: 0.12em 0.2em; margin: 0 -0.2em; border-radius: 4px; background: color-mix(in oklab, var(--main) calc(var(--heat) * 55%), transparent); }
+.replay { font: 1.1rem/1.9 var(--mono); padding: 1rem 0; border-top: 1px solid var(--line); }
+.rw { padding: 0.12em 0.2em; margin: 0 -0.2em; border-radius: 4px; background: color-mix(in oklab, var(--main) calc(var(--heat) * 42%), transparent); }
 .rw.wrong { text-decoration: underline 2px var(--err); text-underline-offset: 0.3em; }
-#view-result .chart { margin-bottom: 1.2rem; }
+#view-result .chart { margin-bottom: 1rem; }
+#view-result .cols { padding-bottom: 1.2rem; }
 #view-result h2 { margin-bottom: 0.5rem; }
 #view-result .row { margin-top: 0.5rem; }
 #view-result .row kbd + kbd { margin-left: 0.3rem; }
 .bars { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.45rem; }
 .bars li { display: flex; align-items: center; gap: 0.8rem; }
 .bars li > kbd { min-width: 2.6rem; text-align: center; }
-.bars li > span { width: 6.5rem; color: var(--muted); font-size: 0.9rem; }
+.bars li > span { width: 6rem; text-align: right; color: var(--muted); font-size: var(--small); font-variant-numeric: tabular-nums; }
 #view-result .actions { position: sticky; bottom: 0; padding: 0.9rem 0; background: var(--bg); border-top: 1px solid var(--line); }
 
 /* ---------------- insights ---------------- */
-.headline { padding: 2rem 0; font-size: 1.2rem; }
-#view-insights .seg { margin: 0.9rem 0 0.2rem; }
-.segs { display: flex; flex-wrap: wrap; gap: 0 0.8rem; }
+.headline { padding: 2.5rem 0; font-size: 1.2rem; max-width: 38rem; }
+.headline .actions { margin-top: 1.4rem; font-size: 1rem; }
+.segs { display: flex; flex-wrap: wrap; gap: 0.4rem 0.8rem; }
+.scale { display: flex; align-items: center; justify-content: center; gap: 4px; margin-top: 0.9rem; color: var(--muted); font-size: var(--small); }
+.scale i { width: 22px; height: 10px; border-radius: 3px; background: color-mix(in oklab, var(--err) calc(var(--heat) * 55%), var(--panel)); }
+.scale i:first-of-type { margin-left: 0.4rem; }
+.scale i:last-of-type { margin-right: 0.4rem; }
 /* The Shift view talks about the characters printed on top. */
 .kb.shifted .cap:not(.mod) { text-transform: uppercase; }
 .rank { width: 100%; margin: 0.9rem 0; border-collapse: collapse; }
 .rank td { padding: 0.32rem 0.9rem 0.32rem 0; vertical-align: middle; white-space: nowrap; }
 .rank td:last-child { padding-right: 0; text-align: right; }
 .rank td.wide { width: 100%; }
-.rank small { display: block; margin-top: 0.2rem; color: var(--muted); font-size: 0.84rem; line-height: 1.2; }
+.rank small { display: block; margin-top: 0.2rem; color: var(--muted); font-size: var(--small); line-height: 1.2; }
 .words td { vertical-align: baseline; }
 .words small { margin: 0; }
 .word-cell { font-family: var(--mono); }
-.calendar { display: flex; gap: 4px; margin-top: 0.8rem; overflow-x: auto; }
+/* Aligned to the end and clipped: when space is short the oldest weeks go, never this one. */
+.calendar { display: flex; justify-content: flex-end; gap: 4px; width: fit-content; max-width: 100%; margin-top: 0.8rem; overflow: hidden; }
 .week { display: grid; grid-template-rows: 1.2rem repeat(7, 13px); gap: 4px; width: 13px; flex: none; }
 .month { font-size: 0.75rem; color: var(--muted); white-space: nowrap; width: 0; }
 .day { border-radius: 3px; background: var(--panel); }
@@ -269,8 +299,8 @@ button.small { padding: 0.15rem 0.6rem; font-size: 0.85rem; }
 .day.l4 { background: var(--main); }
 .motions { list-style: none; margin: 0.9rem 0 0; padding: 0; display: grid; gap: 0.5rem; }
 .motions li { display: grid; grid-template-columns: 8.5rem 1fr 6rem; align-items: center; gap: 0.9rem; }
-.motions .num { color: var(--muted); font-size: 0.9rem; }
-.axis { position: relative; height: 8px; background: linear-gradient(var(--muted), var(--muted)) var(--zero) / 1px 100% no-repeat; }
+.motions .num { color: var(--muted); font-size: var(--small); text-align: right; }
+.axis { position: relative; height: 7px; background: linear-gradient(var(--muted), var(--muted)) var(--zero) / 1px 100% no-repeat; }
 .axis div { position: absolute; top: 0; height: 100%; border-radius: 4px; }
 .axis .slow { background: var(--main); }
 .axis .fast { background: var(--muted); }
@@ -281,9 +311,10 @@ button.small { padding: 0.15rem 0.6rem; font-size: 0.85rem; }
 .unlocks .item.next { color: var(--bg); background: var(--main); box-shadow: none; }
 
 /* ---------------- settings ---------------- */
-.setting { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.6rem 2.5rem; padding: 0.8rem 0 0; }
+.setting { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.6rem 2.5rem; min-height: 3.1rem; padding: 0.35rem 0; }
+#view-settings h2 { margin-bottom: 0.4rem; }
 .setting strong { font-weight: 400; }
-.setting p { color: var(--muted); font-size: 0.88rem; max-width: 48ch; }
+.setting p { color: var(--muted); font-size: var(--small); max-width: 48ch; }
 .switch { width: 2.7rem; height: 1.5rem; padding: 3px; border-radius: 1rem; background: var(--line); }
 .switch i { display: block; width: 1.13rem; height: 100%; border-radius: 50%; background: var(--text); transition: transform 0.15s ease-out; }
 .switch[aria-checked="true"] { background: var(--main); }
@@ -294,10 +325,12 @@ button.small { padding: 0.15rem 0.6rem; font-size: 0.85rem; }
 input[type="range"] { appearance: none; height: 6px; margin: 0; border-radius: 3px; background: linear-gradient(var(--main), var(--main)) left / var(--fill) 100% no-repeat var(--panel); cursor: pointer; }
 input[type="range"]::-webkit-slider-thumb { appearance: none; width: 18px; height: 18px; border-radius: 50%; background: var(--text); }
 input[type="range"]::-moz-range-thumb { width: 18px; height: 18px; border: 0; border-radius: 50%; background: var(--text); }
-.swatches { display: flex; flex-wrap: wrap; gap: 0.9rem; margin-top: 0.9rem; }
-.swatch { display: grid; gap: 0.45rem; justify-items: center; padding: 0.5rem; background: var(--bg); border: 1px solid var(--line); min-width: 8.5rem; }
+/* A swatch is the theme: its own background with its own text and caret on it. */
+.swatches { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: 0.8rem; margin-top: 0.9rem; }
+.swatch { display: grid; gap: 0.5rem; justify-items: start; padding: 0.9rem 1rem 0.8rem; background: var(--bg); border: 1px solid var(--line); font-size: var(--small); }
+.swatch:hover { border-color: var(--muted); }
 .swatch[aria-pressed="true"] { border-color: var(--main); box-shadow: 0 0 0 1px var(--main); color: var(--text); }
-.preview { width: 100%; padding: 0.7rem 0; border-radius: 5px; background: var(--panel); font: 1.3rem var(--mono); }
+.preview { font: 1.5rem var(--mono); }
 .preview b { color: var(--text); font-weight: 400; border-right: 2px solid var(--main); }
 .preview i { color: var(--muted); font-style: normal; }
 code { font: 0.9em var(--mono); overflow-wrap: anywhere; }
@@ -316,29 +349,58 @@ textarea {
   resize: vertical;
 }
 textarea::placeholder, #palette-input::placeholder { color: var(--muted); opacity: 1; }
-#packs { margin-top: 1.6rem; display: grid; gap: 0.3rem; justify-items: start; }
+#packs { margin-top: 2rem; display: grid; gap: 0.5rem; }
+.pack { display: grid; grid-template-columns: minmax(0, 1fr) minmax(4rem, 10rem) 2.6rem auto auto; align-items: center; gap: 0.9rem; }
+.pack .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pack .num { color: var(--muted); text-align: right; }
 
 /* ---------------- palette ---------------- */
-#palette { position: fixed; inset: 0; z-index: 10; display: flex; justify-content: center; align-items: flex-start; padding-top: 14vh; background: color-mix(in srgb, var(--bg) 45%, #000a); }
-.palette-box { width: min(540px, 92vw); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; box-shadow: 0 18px 50px #0008; }
+#palette { position: fixed; inset: 0; z-index: 10; display: flex; justify-content: center; align-items: flex-start; padding-top: 14vh; background: color-mix(in srgb, var(--bg) 72%, transparent); }
+.palette-box { width: min(540px, 92vw); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
 #palette-input { width: 100%; font: inherit; font-size: 1.05rem; padding: 0.9rem 1.1rem; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--text); outline: none; }
 #palette-list { list-style: none; margin: 0; padding: 0.35rem; max-height: 52vh; overflow: auto; }
 #palette-list li { display: flex; align-items: baseline; gap: 0.9rem; padding: 0.42rem 0.75rem; border-radius: 7px; cursor: pointer; }
 #palette-list li small { flex: none; width: 4.8rem; color: var(--muted); }
-#palette-list li.active, #palette-list li:hover { background: var(--bg); }
+#palette-list li.first { margin-top: 0.5rem; }
+#palette-list li.active { background: var(--bg); }
+#palette-list li.none { color: var(--muted); cursor: default; }
+#palette-list li kbd { margin-left: auto; background: var(--bg); }
 #palette-list li.current::after { content: "✓"; margin-left: auto; color: var(--main); }
 
 @media (max-width: 860px) {
-  header { flex-wrap: wrap; gap: 0.5rem 1rem; }
-  #modes { order: 3; width: 100%; margin-left: -0.65rem; }
+  /* Two rows: name and pages, then the lesson modes. */
+  header { flex-wrap: wrap; gap: 0.6rem 1rem; }
+  #modes { order: 3; width: calc(100% + 1.3rem); margin: 0 -0.65rem; }
   #text-wrap { font-size: 1.35rem; }
   #text-wrap.code { font-size: 1.05rem; }
   .facts { margin-left: 0; }
 }
 @media (max-width: 620px) {
-  .setting { grid-template-columns: 1fr; }
-  .motions li { grid-template-columns: 7rem 1fr 5.5rem; gap: 0.5rem; }
-  #view-typing .kb, footer { display: none; }
+  body { padding-top: 1rem; }
+  #speed, #modes .sep, #view-typing .kb, footer { display: none; }
+  #modes { width: calc(100% + 0.6rem); margin: 0 -0.3rem; justify-content: space-between; font-size: var(--small); }
+  #modes button { padding: 0.55rem 0.3rem; }
+  .big strong { font-size: 2.8rem; }
+  .score { gap: 1rem 2rem; }
+  .setting { grid-template-columns: minmax(0, 1fr); }
+  /* A switch stays beside its name; only wide controls drop below. */
+  .setting:has(> .switch) { grid-template-columns: minmax(0, 1fr) auto; }
+  .mix { width: 100%; }
+  .rank td { padding-right: 0.55rem; }
+  .motions li { grid-template-columns: 7.5rem 1fr 5.5rem; gap: 0.5rem; }
+  .kb { gap: 0; --u: clamp(14px, 4.7vw, 26px); }
+  .kb-block, .kb-row { gap: 2px; }
+  .cap { width: calc(var(--u) * var(--w) + 2px * (var(--w) - 1)); border-radius: 4px; font-size: 0.7rem; }
+  /* Too small to read at this size; the tooltip still names the key. */
+  .cap.mod { font-size: 0; }
+  .cap small { display: none; }
+  /* One row under the main button, so the bar does not cover the text you came to read. */
+  #view-result .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; }
+  #view-result .actions button { justify-content: center; padding: 0.55rem 0.5rem; white-space: nowrap; }
+  #view-result .actions .primary { grid-column: 1 / -1; }
+  #view-result .actions button > kbd:not(.item), .extra-words { display: none; }
+  .pack { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .pack .track, .pack .num { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }

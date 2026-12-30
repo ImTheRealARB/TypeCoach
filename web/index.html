@@ -11,16 +11,16 @@
 </head>
 <body>
   <header id="top">
-    <button class="brand" data-action="home" aria-label="TypeCoach, new lesson">type<span>coach</span></button>
+    <h1><button class="brand" data-action="home" aria-label="typecoach, new lesson">type<span>coach</span></button></h1>
     <nav id="modes" aria-label="Lesson mode">
       <button data-mode="Adaptive" data-tip="Your text mix, chosen for your weak spots">adaptive</button>
       <button data-mode="Prose" data-tip="Messages, email, notes, stories">prose</button>
       <button data-mode="Code" data-tip="Real snippets, every symbol">code</button>
       <button data-mode="Finance" data-tip="Results, valuation, market notes">finance</button>
       <span class="sep"></span>
-      <button data-mode="Timed15" aria-label="15 second test">15s</button>
-      <button data-mode="Timed30" aria-label="30 second test">30s</button>
-      <button data-mode="Timed60" aria-label="60 second test">60s</button>
+      <button data-mode="Timed15" aria-label="15s test">15s</button>
+      <button data-mode="Timed30" aria-label="30s test">30s</button>
+      <button data-mode="Timed60" aria-label="60s test">60s</button>
       <span class="sep"></span>
       <button data-action="custom" data-view="custom">your text</button>
     </nav>
@@ -63,7 +63,7 @@
     <section id="view-custom" class="view" hidden aria-label="Your own text">
       <textarea id="custom-text" rows="9" aria-label="Text to practise" placeholder="Paste an article, an email, your own notes, some code. Long texts are saved and served a passage at a time."></textarea>
       <div class="actions">
-        <button data-action="custom-start" class="primary">Start <kbd>Ctrl Enter</kbd></button>
+        <button data-action="custom-start" class="primary">Start <kbd>Ctrl+Enter</kbd></button>
         <button data-action="back">Cancel <kbd>Esc</kbd></button>
       </div>
       <div id="packs"></div>
@@ -73,8 +73,8 @@
   <!-- Command palette: every action and setting, by typing its name. -->
   <div id="palette" hidden>
     <div class="palette-box" role="dialog" aria-label="Command palette">
-      <input id="palette-input" placeholder="Type a command" aria-label="Command" autocomplete="off" spellcheck="false">
-      <ul id="palette-list" role="listbox"></ul>
+      <input id="palette-input" role="combobox" aria-expanded="true" aria-controls="palette-list" placeholder="Type a command" aria-label="Command" autocomplete="off" spellcheck="false">
+      <ul id="palette-list" role="listbox" aria-label="Commands"></ul>
     </div>
   </div>
 

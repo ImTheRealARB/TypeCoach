@@ -55,8 +55,9 @@ function mixControl(goal, save) {
 
 export function renderSettings(root, meta, state, save) {
   const swatch = ([id, name]) => h('button', {
-    class: 'swatch', 'aria-label': name, 'data-theme': id, 'aria-pressed': String(id === state.theme), onclick: () => save({ theme: id }),
-  }, h('span', { class: 'preview' }, h('b', {}, 'ty'), h('i', {}, 'pe')), name);
+    class: 'swatch', 'data-theme': id, 'aria-pressed': String(id === state.theme), onclick: () => save({ theme: id }),
+    // The sample word is decoration: a screen reader should only hear the theme's name.
+  }, h('span', { class: 'preview', 'aria-hidden': 'true' }, h('b', {}, 'ty'), h('i', {}, 'pe')), name);
 
   root.replaceChildren(
     h('section', {},

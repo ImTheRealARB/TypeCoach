@@ -15,6 +15,10 @@
 // - Letter positions are measured once after rendering (and again only when layout
 //   really changes: extras, resize, font load), so moving the caret never forces the
 //   browser to recompute layout mid-keystroke ("layout thrashing").
+// - An ordinary key changes only colours and transforms. Anything that changes a size
+//   (font weight, width, text in a flexible box) makes the browser lay the page out again,
+//   so keep such changes out of everything that runs per key: here, in Keyboard.cue and
+//   in the matching CSS.
 
 const MAX_EXTRAS = 12;
 // Lessons up to this many rows are shown whole; longer text scrolls.
@@ -122,6 +126,7 @@ export class TypingView {
     this.rows = 1; // rows visible at once
     this.lines = 1; // rows in the whole text
     this.scrollLine = 0;
+    this.caretHeight = 0;
     this.dirty = new Set();
     this.frame = 0;
     this.state = null;
@@ -172,18 +177,7 @@ export class TypingView {
   remeasure() {
     if (!this.state) return;
     const base = this.textEl.getBoundingClientRect();
-    this.positions = this.wordEls.map((el) => {
-      const letters = el.children;
-      const pts = [];
-      for (const l of letters) {
-        const r = l.getBoundingClientRect();
-        pts.push({ x: r.left - base.left, y: r.top - base.top, h: r.height });
-      }
-      const wr = el.getBoundingClientRect();
-      const last = letters.length ? letters[letters.length - 1].getBoundingClientRect() : wr;
-      pts.push({ x: last.right - base.left, y: last.top - base.top, h: last.height });
-      return pts;
-    });
+    this.positions = this.wordEls.map((el) => this.measureWord(el, base));
     // Each word box is exactly one line tall (CSS: flex-wrap, no row gap), so its height
     // is the line pitch used for scrolling.
     this.lineHeight = this.wordEls.length ? this.wordEls[0].getBoundingClientRect().height : 40;
@@ -192,6 +186,18 @@ export class TypingView {
     this.rows = Math.min(this.lines, this.maxRows);
     this.wrapEl.style.height = `${this.rows * this.lineHeight}px`;
     this.paintCaret();
+  }
+
+  measureWord(el, base) {
+    const letters = el.children;
+    const pts = [];
+    for (const l of letters) {
+      const r = l.getBoundingClientRect();
+      pts.push({ x: r.left - base.left, y: r.top - base.top, h: r.height });
+    }
+    const last = (letters.length ? letters[letters.length - 1] : el).getBoundingClientRect();
+    pts.push({ x: last.right - base.left, y: last.top - base.top, h: last.height });
+    return pts;
   }
 
   // Marks words for repaint and schedules a single frame.
@@ -255,6 +261,10 @@ export class TypingView {
     }
     const y = p.y - this.scrollLine * this.lineHeight;
     this.caretEl.style.transform = `translate(${p.x}px, ${y}px)`;
-    this.caretEl.style.height = `${p.h}px`;
+    // All letters of a lesson are equally tall, so this write happens once per lesson.
+    if (p.h !== this.caretHeight) {
+      this.caretHeight = p.h;
+      this.caretEl.style.height = `${p.h}px`;
+    }
   }
 }

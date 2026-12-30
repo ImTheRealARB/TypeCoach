@@ -48,6 +48,7 @@ export class Keyboard {
     };
     this.caps.clear();
     this.lit = [];
+    this.cued = undefined;
     const wrap = document.createDocumentFragment();
     wrap.appendChild(block(layout.rows));
     if (layout.numpad.length) wrap.appendChild(block(layout.numpad));
@@ -56,7 +57,10 @@ export class Keyboard {
   }
 
   // Lights the key for `ch` (and the opposite-hand Shift for shifted characters).
+  // Runs once per typed key, so .cap.next may change colours only (see typing.js, Latency).
   cue(ch) {
+    if (ch === this.cued) return;
+    this.cued = ch;
     for (const c of this.lit) c.classList.remove('next');
     this.lit = [];
     if (ch == null) return;

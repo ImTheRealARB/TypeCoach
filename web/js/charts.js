@@ -25,14 +25,16 @@ function ticks(lo, hi) {
 //   y    -> a dot (null leaves a gap)      line -> value of the main line at that point
 //   bad  -> marks the point as an error    tip  -> text shown on hover
 // minSpan: the y axis covers at least this much, so tiny wobbles do not look dramatic.
-export function timeline(points, { height = 160, unit = '', label = '', dots = true, reference = null, minSpan = 4 } = {}) {
+// endLabel: prints the line's last value beside it, so "where am I now" needs no hover.
+// seconds: the points are seconds, so the x axis gets a time every 5, 10 or 20 of them.
+export function timeline(points, { height = 160, unit = '', label = '', dots = true, reference = null, minSpan = 4, endLabel = false, seconds = false } = {}) {
   const box = h('div', { class: 'chart', role: 'img', 'aria-label': label });
   let drawn = 0;
   const draw = (W) => {
     if (!W || W === drawn) return;
     drawn = W;
     // The reference line is named in the right margin, where no data can cross the text.
-    const [left, right, top, bottom] = [34, reference ? 62 : 10, 10, 10];
+    const [left, right, top, bottom] = [34, reference ? 62 : endLabel ? 46 : 10, 10, seconds ? 24 : 10];
     const values = points.flatMap((p) => [dots ? p.y : null, p.line, reference?.value]).filter((v) => v != null);
     let [lo, hi] = [Math.min(...values), Math.max(...values)];
     const pad = Math.max((minSpan - (hi - lo)) / 2, (hi - lo) * 0.12);
@@ -45,6 +47,14 @@ export function timeline(points, { height = 160, unit = '', label = '', dots = t
       const text = s('text', { class: 'tick', x: left - 8, y: y(t) + 4, 'text-anchor': 'end' });
       text.textContent = `${t}${unit}`;
       svg.append(text);
+    }
+    if (seconds) {
+      const step = [5, 10, 20, 30].find((x) => points.length / x <= 8) || 60;
+      for (let sec = step; sec <= points.length; sec += step) {
+        const text = s('text', { class: 'tick', x: x(sec - 1), y: height - 4, 'text-anchor': 'middle' });
+        text.textContent = `${sec}s`;
+        svg.append(text);
+      }
     }
     if (reference) {
       svg.append(s('line', { class: 'reference', x1: left, x2: W - right, y1: y(reference.value), y2: y(reference.value) }));
@@ -60,6 +70,12 @@ export function timeline(points, { height = 160, unit = '', label = '', dots = t
       path += `${i > 0 && points[i - 1].line != null ? 'L' : 'M'}${x(i).toFixed(1)} ${y(p.line).toFixed(1)}`;
     });
     if (path) svg.append(s('path', { class: 'line', d: path }));
+    const end = points[points.length - 1]?.line;
+    if (endLabel && end != null) {
+      const text = s('text', { class: 'end', x: W - right + 9, y: y(end) + 5 });
+      text.textContent = `${Math.round(end)}${unit}`;
+      svg.append(text);
+    }
     points.forEach((p, i) => { if (p.bad) svg.append(s('circle', { class: 'bad', cx: x(i), cy: y(p.line ?? p.y), r: 4 })); });
 
     // Hover: the nearest point by x, anywhere in the chart, so there is nothing to aim at.
